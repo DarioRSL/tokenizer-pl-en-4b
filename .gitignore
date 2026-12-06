@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- tokenizer-pl-en-4b: dane i artefakty nie trafiaja do gita ---
+# Dane tylko przez manifest (data/manifest*.json), nigdy jako pliki w repo.
+data/raw/
+*.parquet
+artifacts/
