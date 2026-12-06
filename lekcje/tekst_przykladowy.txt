@@ -1,0 +1,9 @@
+Zażółć gęślą jaźń, powiedział stary nauczyciel, kiedy uczniowie weszli do klasy w Łodzi. Chciał im pokazać, że w języku polskim każda litera z ogonkiem coś znaczy: ą, ę, ć, ł, ń, ó, ś, ź i ż. Dla komputera to jednak nie jest oczywiste, bo komputer widzi tylko liczby, a nie litery.
+
+Wczoraj wieczorem pisałem list do mojej siostry. Opowiedziałem jej, że w ogrodzie rosną już pierwsze żółte jabłka, a z kuchni pachnie świeżym chlebem. Pies biegał po łące, szczekał na wróble i gonił własny ogon. Wszyscy się śmiali, bo to było naprawdę śmieszne.
+
+W szkole uczymy się, że łódź płynie po wodzie, a łódzki tramwaj jedzie po szynach. Zimą w górach pada śnieg, a latem nad morzem świeci słońce. Dzieci lubią zbierać muszle, budować zamki z piasku i jeść lody. Wieczorem wszyscy wracają zmęczeni, ale szczęśliwi, i opowiadają o swoich przygodach.
+
+Programista napisał krótki skrypt, który czyta plik, liczy słowa i zapisuje wynik. Potem sprawdził, czy wszystko działa poprawnie, i uruchomił testy jeszcze raz. Dobry tokenizer powinien dzielić polskie słowa na rozsądne kawałki, a nie na pojedyncze bajty, bo wtedy model uczy się szybciej i taniej.
+
+Źdźbło trawy, żółw, gżegżółka, chrząszcz brzmi w trzcinie - tak mówią o trudnych słowach. Czasem warto wrócić do prostych zdań: Ala ma kota, a kot ma Alę. Mama gotuje zupę, tata czyta gazetę, a dziadek opowiada historie z dawnych lat. To wszystko wystarczy, żeby zobaczyć, jak powstają kawałki słów.
