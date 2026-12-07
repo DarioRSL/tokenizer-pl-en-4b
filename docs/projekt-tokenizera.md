@@ -1,0 +1,72 @@
+# Projekt naszego tokenizera 64k i 128k (E-004) - prerejestracja
+
+**Status: ZAMROZONE 2026-12-07, przed treningiem jakiegokolwiek wariantu E-004.**
+Od commita z tym plikiem nie zmieniamy reguly wyboru po zobaczeniu wynikow. Jesli wynik jest
+"prawie", piszemy to wprost.
+
+## 1. Wymagania wziete z planow projektu
+
+| Wymaganie | Skad | Co z tego wynika dla tokenizera |
+|---|---|---|
+| Model ok. 4,2B, PL/EN/kod/agenci | zadanie zespolu | wazony benchmark po tych domenach, nie sama polszczyzna |
+| Rodzina modeli: draft, destylacja, przeszczep tokenizera | dyskusja zespolu (Remek) | wariant zagniezdzony: 64k jest prefiksem 128k (te same ID) |
+| Inferencja w llama.cpp | kandydaci v8 i tok64k pilnuja zgodnosci | pre-tokenizer jako jeden regex; bez normalizera w pliku |
+| Bezpieczenstwo agentow | kontrakt `encode_special_tokens=True` | bramka: zero wstrzykniec tokenow specjalnych |
+| Tekst z roznych systemow (NFD) | kara NFD z E-001 (+30 do +43% na PL) | NFD w danych treningowych, bramka na mnozniku NFD |
+| Otwarty, odtwarzalny proces | zasady Fabryki | manifest danych, ten sam sha256 przy dwoch budowach |
+
+## 2. Domyslny przepis (punkt startowy) i ablacje
+
+Kazda ablacja zmienia jeden czynnik wzgledem przepisu domyslnego, przy 64k i przy 128k.
+
+| Czynnik | Domyslnie | Warianty do porownania | Dlaczego |
+|---|---|---|---|
+| Etap 1 (baza) | BPE, regex o200k z tiktoken (dzieli wielkie i male litery), cyfry pojedynczo | - | CamelCase w kodzie pęka; regex o200k jest w llama.cpp |
+| Superwordy (etap 2) | zakres `line` (w obrebie linii, bez \n, wciec, cyfr, 2+ spacji) | brak superwordow; zakres `words4` | SuperBPE (arXiv 2503.13423); w publicznych wynikach Ani przepis z superwordami daje wiekszy zysk z podwojenia |
+| Liczba superwordow | 1/4 slownika (16k przy 64k, 32k przy 128k) | 1/8 | ile miejsca oddac frazom kosztem slow |
+| Nowa linia i wciecie | osobno | `\n` sklejone z wcieciem w jeden kawalek | w publicznej tabeli Ani to najwiekszy widoczny efekt na kodzie (4,58 vs 4,05 B/tok) |
+| Cyfry | pojedynczo | grupy po 3 od prawej | arytmetyka modelu (Singh i Strouse, arXiv 2402.14903) kontra kompresja liczb |
+| Dane | 300 MB, PL 35 / EN 28 / kod 25 / agent 7 / math 5 | 1 GB | nasycenie danych sprawdzono dotad tylko dla zwyklego BPE |
+| NFD | 20% dokumentow PL dopisanych drugi raz w NFD | 0% | kara NFD |
+| 128k | trenowane osobno | zagniezdzone na 64k | koszt kompresji wspolnych ID dla rodziny |
+| Tokeny specjalne | 256 ID na koncu slownika, zgodne z kandydatami v8/tok64k, jesli nazwy sie pokrywaja | - | zgodnosc szablonu czatu w zespole |
+
+## 3. Bramki twarde (przed jakimkolwiek wynikiem kompresji)
+
+Wariant, ktory nie przejdzie bramek, odpada bez wzgledu na kompresje (`tokenizer-gates`):
+
+1. odwracalnosc 100% (fuzz 20 000 napisow i wszystkie zestawy testowe),
+2. 0 tokenow nieosiagalnych,
+3. 0 trafien we wstrzyknieciu tokenow specjalnych w trybie bezpiecznym,
+4. mnoznik NFD na PL nie gorszy niz 1,10 (v8 deklaruje +8,7%),
+5. ten sam sha256 `tokenizer.json` przy dwoch budowach z tego samego wejscia,
+6. pre-tokenizer jako pojedynczy regex (raport; brak = uwaga, nie odpada).
+
+## 4. Regula wyboru
+
+- **Zbior rozwojowy** (do wyboru wariantow): nasze 7 zestawow z `data/manifest.json`. Sa juz ogladane
+  (E-001, E-002, E-003), dlatego sluza tylko do wyboru.
+- **Metryka glowna**: wazony wynik tokeny/bajt (agregacja (b)), profil `publiczne-rowne`, bootstrap
+  sparowany po dokumentach (2000 losowan, 95%). Odpornosc: Dirichlet jak w E-002.
+- **Zmiana wzgledem domyslnego jest przyjmowana tylko wtedy**, gdy przedzial 95% poprawy jest w calosci
+  powyzej zera i zadna domena z wagą nie traci wiecej niz 2% (przedzial calkowicie ponizej -2%).
+  W pozostalych przypadkach zostaje wariant domyslny (prostszy). Zmiany z sumarycznym zyskiem
+  przyjmowane sa po kolei, od najwiekszego.
+- **Wyjatki z powodow projektowych** (np. cyfry pojedynczo dla arytmetyki, zagniezdzenie dla rodziny)
+  sa dozwolone, ale musza byc zapisane z kosztem zmierzonym ta sama metoda.
+- **Rozmiar 64k vs 128k**: rozstrzyga zamrozona regula z `PROGI.md`, bez zmian.
+- **Zbior koncowy**: nowy, nieogladany, zbudowany z plikow, ktorych nie ma w danych treningowych ani w
+  zbiorze rozwojowym (pozniejsze shardy FineWeb-2/FineWeb-Edu, kod z 2026, teksty agentowe spoza danych).
+  Jego sha256 zapisujemy w dzienniku **przed** pierwszym pomiarem. Mierzymy go raz, po ustaleniu obu
+  kandydatow (64k i 128k), i publikujemy wynik niezaleznie od tego, jaki wyjdzie.
+
+## 5. Czego ten eksperyment nie rozstrzyga
+
+Kompresja to koszt, nie jakosc modelu (korelacja kompresji z wynikiem modelu w pomiarze Kacpra:
+rho = 0,16). Jedynym testem jakosci jest trening malych modeli i porownanie bitow na bajt (BPB)
+na tych samych danych. To wymaga GPU i jest osobna decyzja.
+
+## 6. Otwarte dane od zespolu (zmieniaja wynik, nie metode)
+
+d_model i tied/untied embeddingi, wagi domen w mieszance pretreningu, szablon czatu i format
+wywolan narzedzi, czy llama.cpp jest twardym wymaganiem.
