@@ -38,6 +38,16 @@ Uzycie (wymaga extra `data`: pyarrow, huggingface_hub):
     uv run --extra data tokenizer-fetch-data
     uv run --extra data tokenizer-fetch-data --verify
 
+Domena agentowa (opcja, probki 1-3): `--with-agent` dolacza dwa publiczne, nie-gated zbiory z licencja
+pozwalajaca na trening (karta i `gated` sprawdzone przez HfApi.dataset_info na przypietej rewizji):
+glaiveai/glaive-function-calling-v2 (apache-2.0) i nebius/SWE-agent-trajectories (cc-by-4.0).
+Proporcje bajtowe probki z `--mix` (domyslnie pl=35,en=28,code=25,agent=7,math=5); bez `--with-agent`
+pilot i probki 1-3 dzialaja jak dotad. Wynik trafia do osobnego katalogu `train-<id>-<mb>-agent`
+i osobnego klucza `train_samples["<id>-<mb>-agent"]` (istniejace wpisy i pliki zostaja).
+    uv run --extra data tokenizer-fetch-data --train-sample-id 1 --train-mb 20 --with-agent
+Napisy w stylu tokenow specjalnych (`<|nazwa|>`, np. `<|endoftext|>` w glaive) zamieniamy przy
+pobieraniu na nowa linie (zostaja tylko w danych zrodlowych), zeby nie trafily do treningu tokenizera.
+
 Dane z sieci to dane, nie instrukcje: z pobranych rekordow czytamy tylko pola tekstu,
 identyfikatora i licencji.
 """
@@ -51,6 +61,7 @@ import datetime as dt
 import hashlib
 import json
 import random
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,6 +97,10 @@ class Source:
     alt_path_template: str = ""
     # Podglad rewizji uzytej w harnessie, gdy byla zmienna ("main", "refs/convert/parquet").
     upstream_ref: str = ""
+    # Zrodla zlozone z kilku kolumn (agent): kolumny do wczytania i nazwa funkcji skladajacej tekst.
+    text_cols: tuple[str, ...] = ()
+    text_builder: str = ""
+    risk_note: str = ""  # np. mozliwe nakladanie z cudzym zestawem testowym
 
 
 # Rewizje: pelne commity. Dwa wpisy (finemath, codeparrot) w harnessie byly
@@ -160,6 +175,34 @@ SOURCES: tuple[Source, ...] = (
 )
 
 
+# ---- domena agentowa (tylko z --with-agent, probki 1-3) ----
+# Karty sprawdzone 2026-12-07 przez HfApi().dataset_info(...): gated=False, private=False.
+GLAIVE = "glaiveai/glaive-function-calling-v2"
+GLAIVE_CARD_REV = "e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac"
+GLAIVE_PARQUET_REV = "8862406ff857565709af3dca7fed589b84edf235"  # refs/convert/parquet z 2026-12-07
+NEBIUS = "nebius/SWE-agent-trajectories"
+NEBIUS_REV = "68195a1450865274106246d0d0296a1d6807b88e"
+
+AGENT_SOURCES: tuple[Source, ...] = (
+    Source("train_agent_glaive", "train", "agent", GLAIVE, GLAIVE_PARQUET_REV, "default/train/0000.parquet",
+           "chat", "en", "apache-2.0",
+           f"karta zbioru na commicie {GLAIVE_CARD_REV[:8]} (front matter: license: apache-2.0, gated: false); "
+           "parquet to automatyczna konwersja HF (refs/convert/parquet) przypieta do commitu",
+           byte_quota=50, text_cols=("system", "chat"), text_builder="glaive",
+           upstream_ref="refs/convert/parquet",
+           revision_note="plik zrodlowy to glaive-function-calling-v2.json; parquet = konwersja HF z 2026-12-07",
+           risk_note="NousResearch/hermes-function-calling-v1 (plik glaive-function-calling-5k) wywodzi sie z glaive v2; "
+                     "jesli bench agentowy v8 uzywa Hermesa, mozliwe nakladanie tekstow (nie sprawdzono: bench v8 nie jest w tym repo)"),
+    Source("train_agent_swe_traj", "train", "agent", NEBIUS, NEBIUS_REV, "data/train-00000-of-00012.parquet",
+           "trajectory", "en", "cc-by-4.0",
+           f"karta zbioru na commicie {NEBIUS_REV[:8]} (front matter: license: cc-by-4.0, gated: false)",
+           byte_quota=50, id_specs=(("instance_id", "model_name"),), text_cols=("trajectory",),
+           text_builder="swe_traj",
+           risk_note="trajektorie agenta SWE (powloka, edycje plikow); dokumenty >= 60000 znakow odpadaja z filtra, "
+                     "wiec probka jest przesunieta ku krotszym trajektoriom"),
+)
+
+
 def spec_name(cols: Iterable[str]) -> str:
     return "+".join(cols)
 
@@ -176,12 +219,34 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+SPECIAL_LIKE = re.compile(r"<\|[A-Za-z0-9_]{1,40}\|>")
+
+
+def sanitize_specials(text: str) -> tuple[str, int]:
+    """Napisy w stylu tokenow specjalnych (`<|endoftext|>`) -> nowa linia. Zwraca (tekst, ile zamian)."""
+    return SPECIAL_LIKE.subn("\n", text)
+
+
+def render_text(builder: str, row: dict) -> str:
+    """Sklada tekst dokumentu z kolumn (bez naszych tokenow specjalnych)."""
+    if builder == "glaive":
+        return f"{row['system']}\n\n{row['chat']}"
+    if builder == "swe_traj":
+        parts = []
+        for m in row["trajectory"] or []:
+            body = m.get("text") or m.get("system_prompt") or ""
+            parts.append(f"[{m.get('role') or 'unknown'}]\n{body}")
+        return "\n\n".join(parts)
+    raise ValueError(f"nieznany text_builder {builder!r}")
+
+
 @dataclass
 class Selection:
     docs: list[dict] = field(default_factory=list)  # {"text", "ids": {spec: value}, "lic": str|None}
     dropped_excluded: int = 0  # odrzucone, bo tekst jest w zbiorze wykluczen (test)
     row_groups_read: int = 0
     groups_used: list[int] = field(default_factory=list)  # numery grup w kolejnosci czytania
+    specials_replaced: int = 0  # napisy <|...|> zamienione na nowa linie (tylko zrodla zlozone)
 
 
 def select_docs(
@@ -204,7 +269,7 @@ def select_docs(
     `groups`: gotowa kolejnosc grup do czytania (pule dla probek 1-3); bez niej grupy
     tasujemy ziarnem `seed`.
     """
-    cols = [source.text_col]
+    cols = list(source.text_cols) if source.text_cols else [source.text_col]
     for spec in source.id_specs:
         cols += [c for c in spec if c not in cols]
     if source.tally_col and source.tally_col not in cols:
@@ -223,7 +288,15 @@ def select_docs(
         sel.groups_used.append(g)
         for batch in pf.iter_batches(batch_size=BATCH_SIZE, row_groups=[g], columns=cols):
             data = {c: batch.column(c).to_pylist() for c in cols}
-            for i, text in enumerate(data[source.text_col]):
+            if source.text_builder:
+                texts = []
+                for i in range(len(data[cols[0]])):
+                    t, n = sanitize_specials(render_text(source.text_builder, {c: data[c][i] for c in cols}))
+                    sel.specials_replaced += n
+                    texts.append(t)
+            else:
+                texts = data[source.text_col]
+            for i, text in enumerate(texts):
                 if not text or not (MIN_CHARS < len(text) < MAX_CHARS):
                     continue
                 h = text_hash(text)
@@ -321,7 +394,7 @@ def disjointness(test: dict[str, Selection], train: dict[str, Selection], by_nam
     }
 
 
-def mix_shares(train: dict[str, Selection], by_name: dict[str, Source]) -> dict:
+def mix_shares(train: dict[str, Selection], by_name: dict[str, Source], target: dict | None = None) -> dict:
     per_group: collections.Counter = collections.Counter()
     for name, s in train.items():
         per_group[by_name[name].group] += doc_bytes(s.docs)
@@ -330,7 +403,7 @@ def mix_shares(train: dict[str, Selection], by_name: dict[str, Source]) -> dict:
         "bytes_total": total,
         "bytes_by_group": dict(per_group),
         "share_pct_by_group": {g: round(100 * b / total, 2) for g, b in per_group.items()},
-        "target_pct": {"pl": 35, "en": 33, "code": 25, "math": 7},
+        "target_pct": target or {"pl": 35, "en": 33, "code": 25, "math": 7},
     }
 
 
@@ -429,10 +502,41 @@ def sample_pool(n_groups: int, used_by_sample0: int, sample_id: int) -> list[int
     return rest[sample_id - 1 :: len(SAMPLE_IDS)]
 
 
-def sample_source(base: Source, sample_id: int, mb: int) -> Source:
-    """Zrodlo dla probki: limit bajtow skalowany do mb, a plik zmieniony, gdy jest `alt_path_template`."""
+def sample_source(base: Source, sample_id: int, mb: int, quota: int | None = None) -> Source:
+    """Zrodlo dla probki: limit bajtow skalowany do mb (albo `quota`), a plik zmieniony, gdy jest `alt_path_template`."""
     path = base.alt_path_template.format(n=sample_id) if base.alt_path_template else base.path
-    return dataclasses.replace(base, path=path, byte_quota=scaled_quota(base.byte_quota, mb))
+    return dataclasses.replace(base, path=path, byte_quota=scaled_quota(base.byte_quota, mb) if quota is None else quota)
+
+
+# Domyslne proporcje bajtowe probki z domena agentowa (zob. docs/projekt-tokenizera.md).
+DEFAULT_MIX = {"pl": 35, "en": 28, "code": 25, "agent": 7, "math": 5}
+
+
+def parse_mix(text: str) -> dict[str, int]:
+    """'pl=35,en=28,code=25,agent=7,math=5' -> slownik; suma musi dawac 100."""
+    mix: dict[str, int] = {}
+    for part in text.split(","):
+        k, sep, v = part.partition("=")
+        if not sep or k.strip() not in DEFAULT_MIX:
+            raise ValueError(f"zly element mieszanki {part!r}; dozwolone grupy: {', '.join(DEFAULT_MIX)}")
+        mix[k.strip()] = int(v)
+    if sum(mix.values()) != 100:
+        raise ValueError(f"udzialy mieszanki musza dawac 100 (jest {sum(mix.values())})")
+    return mix
+
+
+def mix_quotas(mb: int, mix: dict[str, int], bases: dict[str, Source]) -> dict[str, int]:
+    """Limity bajtow per zrodlo: udzial grupy * mb, dzielony na zrodla grupy proporcjonalnie do ich wag (byte_quota)."""
+    total = mb * 1_000_000
+    quotas: dict[str, int] = {}
+    for group, share in mix.items():
+        members = [b for b in bases.values() if b.group == group]
+        if share and not members:
+            raise ValueError(f"grupa {group!r} ma udzial {share}%, ale brak zrodel (brakuje --with-agent?)")
+        weight = sum(b.byte_quota for b in members) or 1
+        for b in members:
+            quotas[b.name] = round(total * share / 100 * b.byte_quota / weight)
+    return quotas
 
 
 def select_sample_docs(
@@ -458,9 +562,10 @@ def build_sample_entry(
     sample_id: int, mb: int, sels: dict[str, Selection], outputs: dict[str, dict],
     metas: dict[str, dict], by_name: dict[str, Source], bases: dict[str, Source],
     used_by_sample0: dict[str, int], dis: dict,
+    *, mix: dict[str, int] | None = None, suffix: str = "",
 ) -> dict:
-    """Wpis `train_samples[<id>-<mb>]` manifestu."""
-    mix = mix_shares(sels, by_name)
+    """Wpis `train_samples[<id>-<mb>[sufiks]]` manifestu."""
+    mix_info = mix_shares(sels, by_name, mix)
     sources = {}
     for name, sel in sels.items():
         s, got = by_name[name], doc_bytes(sel.docs)
@@ -468,7 +573,8 @@ def build_sample_entry(
             "repo_id": s.repo, "revision": s.revision, "file": metas[name],
             "how": ("caly inny plik niz probka 0 (szablon " + bases[name].alt_path_template + ")")
                    if bases[name].alt_path_template else
-                   f"pula grup wierszy rozlaczna z probka 0 (probka 0 czytala {used_by_sample0[name]} grup)",
+                   f"pula grup wierszy rozlaczna z probka 0 (probka 0 czytala {used_by_sample0.get(name, 0)} grup)",
+            "license": s.license, "license_source": s.license_source,
             "byte_quota": s.byte_quota, "bytes_utf8": got,
             "shortfall_bytes": max(0, s.byte_quota - got),
             "docs": len(sel.docs), "row_groups_read": sel.row_groups_read,
@@ -476,26 +582,45 @@ def build_sample_entry(
             "dropped_as_in_test_by_hash_or_id": sel.dropped_excluded,
             "output": outputs[name],
         }
+        if sel.specials_replaced:
+            sources[name]["special_like_strings_replaced_with_newline"] = sel.specials_replaced
+        if s.risk_note:
+            sources[name]["overlap_risk"] = s.risk_note
+        if s.revision_note:
+            sources[name]["revision_note"] = s.revision_note
     return {
         "sample_id": sample_id, "train_mb": mb, "created": dt.date.today().isoformat(),
-        "dir": sample_dir_name(sample_id, mb),
+        "dir": sample_dir_name(sample_id, mb) + suffix,
         "procedure": f"probki 1-3: pule grup (ziarno {SHUFFLE_SEED_TRAIN}, pula {POOL_SEED}, modulo 3) albo inny plik; "
-                     f"limity bajtow = limity pilota * {mb}/{BASE_TRAIN_MB}",
-        "sources": sources, "train_mix": mix, "disjointness_from_test": dis,
+                     + (f"limity bajtow z udzialow mieszanki {mix} * {mb} MB (w grupie proporcjonalnie do wag zrodel)"
+                        if mix else f"limity bajtow = limity pilota * {mb}/{BASE_TRAIN_MB}"),
+        "sources": sources, "train_mix": mix_info, "disjointness_from_test": dis,
         "disjoint_from_sample0": "z konstrukcji: inne grupy wierszy tego samego pliku albo inny plik; "
                                  "sprawdzenie recznie: pola row_groups_used vs row_groups_read w sources probki 0",
     }
 
 
-def run_sample(out_dir: Path, manifest_path: Path, sample_id: int, mb: int) -> dict:
-    """Pobiera probke 1-3: testy sa odtwarzane jak w `run` (do wykluczen i dowodu rozlacznosci)."""
+def run_sample(
+    out_dir: Path, manifest_path: Path, sample_id: int, mb: int,
+    *, with_agent: bool = False, mix: dict[str, int] | None = None,
+) -> dict:
+    """Pobiera probke 1-3: testy sa odtwarzane jak w `run` (do wykluczen i dowodu rozlacznosci).
+
+    `with_agent` dodaje domene agentowa; wtedy (albo gdy podano `mix`) limity bajtow wynikaja z udzialow
+    grup, a wynik trafia do osobnego klucza i katalogu z sufiksem (`-agent` albo `-mix`)."""
     if not manifest_path.is_file():
         raise SystemExit(f"Brak {manifest_path}: najpierw pilot (probka 0), bo jej grupy trzeba wykluczyc.")
+    if with_agent and mix is None:
+        mix = dict(DEFAULT_MIX)
+    suffix = "-agent" if with_agent else ("-mix" if mix else "")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     used0 = {s["name"]: s["selection"]["row_groups_read"] for s in manifest["sources"] if s["role"] == "train"}
     test_sha = {s["name"]: s["output"]["txt_sha256"] for s in manifest["sources"] if s["role"] == "test"}
     bases = {s.name: s for s in SOURCES if s.role == "train"}
+    if with_agent:
+        bases.update({s.name: s for s in AGENT_SOURCES})
     by_name = {s.name: s for s in SOURCES if s.role == "test"}
+    quotas = mix_quotas(mb, mix, bases) if mix else {}
 
     tests: dict[str, Selection] = {}
     for s in SOURCES:
@@ -509,26 +634,29 @@ def run_sample(out_dir: Path, manifest_path: Path, sample_id: int, mb: int) -> d
     exclude = frozenset(text_hash(d["text"]) for sel in tests.values() for d in sel.docs)
     exclude_ids = frozenset(id_keys(tests, by_name))
 
+    key = f"{sample_id}-{mb}{suffix}"
     sels: dict[str, Selection] = {}
     outputs: dict[str, dict] = {}
     metas: dict[str, dict] = {}
     for name, base in bases.items():
-        src = sample_source(base, sample_id, mb)
+        src = sample_source(base, sample_id, mb, quotas.get(name, 0) if mix else None)
+        if src.byte_quota == 0:
+            continue
         by_name[name] = src
-        print(f"[train {sample_id}-{mb}] {name} ({src.path}, limit {src.byte_quota})", flush=True)
-        sels[name] = select_sample_docs(open_parquet(src), src, base, sample_id, used0[name],
+        print(f"[train {key}] {name} ({src.path}, limit {src.byte_quota})", flush=True)
+        sels[name] = select_sample_docs(open_parquet(src), src, base, sample_id, used0.get(name, 0),
                                         exclude_hashes=exclude, exclude_ids=exclude_ids)
-        outputs[name] = write_selection(src, sels[name], out_dir, subdir=sample_dir_name(sample_id, mb))
+        outputs[name] = write_selection(src, sels[name], out_dir, subdir=sample_dir_name(sample_id, mb) + suffix)
         metas[name] = hub_file_meta(src)
         short = max(0, src.byte_quota - doc_bytes(sels[name].docs))
         print(f"  docs={len(sels[name].docs)} bytes={doc_bytes(sels[name].docs)}"
               + (f"  UWAGA: brakuje {short} B (pula za mala)" if short else ""), flush=True)
 
     dis = disjointness(tests, sels, by_name)
-    entry = build_sample_entry(sample_id, mb, sels, outputs, metas, by_name, bases, used0, dis)
-    manifest.setdefault("train_samples", {})[f"{sample_id}-{mb}"] = entry
+    entry = build_sample_entry(sample_id, mb, sels, outputs, metas, by_name, bases, used0, dis, mix=mix, suffix=suffix)
+    manifest.setdefault("train_samples", {})[key] = entry
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"manifest: {manifest_path}  klucz train_samples[{sample_id}-{mb}]  rozlaczne z testem: {dis['disjoint']}")
+    print(f"manifest: {manifest_path}  klucz train_samples[{key}]  rozlaczne z testem: {dis['disjoint']}")
     return entry
 
 
@@ -623,7 +751,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="0 = pilot (domyslnie); 1-3 = inna probka treningowa, rozlaczna z 0 i z testem")
     p.add_argument("--train-mb", type=int, default=None,
                    help="rozmiar probki 1-3 w MB (domyslnie 300); tylko z --train-sample-id 1-3")
+    p.add_argument("--with-agent", action="store_true",
+                   help="dodaj domene agentowa (glaive-function-calling-v2, SWE-agent-trajectories); tylko z probka 1-3")
+    p.add_argument("--mix", default=None, metavar="pl=35,en=28,code=25,agent=7,math=5",
+                   help="udzialy bajtowe grup (suma 100); domyslnie z --with-agent: pl=35,en=28,code=25,agent=7,math=5")
     args = p.parse_args(argv)
+    if (args.with_agent or args.mix) and args.train_sample_id == 0:
+        p.error("--with-agent i --mix dzialaja tylko z --train-sample-id 1, 2 albo 3 (pilot zostaje bez zmian)")
+    if args.mix:
+        try:
+            args.mix = parse_mix(args.mix)
+        except ValueError as e:
+            p.error(str(e))
+        if args.mix.get("agent") and not args.with_agent:
+            p.error("--mix z agent>0 wymaga --with-agent")
     if args.train_sample_id == 0 and args.train_mb is not None:
         p.error("--train-mb dziala tylko z --train-sample-id 1, 2 albo 3 (probka 0 to pilot, stale 300 MB)")
     if args.train_mb is not None and args.train_mb < 1:
@@ -637,7 +778,8 @@ def main(argv: list[str] | None = None) -> int:
         return verify(args.manifest)
     try:
         if args.train_sample_id:
-            run_sample(args.out, args.manifest, args.train_sample_id, args.train_mb or BASE_TRAIN_MB)
+            run_sample(args.out, args.manifest, args.train_sample_id, args.train_mb or BASE_TRAIN_MB,
+                       with_agent=args.with_agent, mix=args.mix)
         else:
             run(args.out, args.manifest)
     except ImportError as e:
