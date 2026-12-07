@@ -1,6 +1,6 @@
 {
   "_status": "SZKIC (E-005). Zrodla do zatwierdzenia przez koordynatora; zadne pliki nie byly pobierane przy pisaniu tej specyfikacji (tylko lista plikow i sha z Hub). Rewizje to pelne sha commitow z 2026-12-07 (build_corpus zapisuje rozwiazane rewizje w manifescie korpusu).",
-  "budget_bytes": 1500000000,
+  "budget_bytes": 1400000000,
   "shard_bytes": 16000000,
   "eval_bytes_per_domain": 3000000,
   "mix": {

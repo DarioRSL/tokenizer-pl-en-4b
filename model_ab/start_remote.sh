@@ -24,5 +24,5 @@ if [ "${E005_REUPLOAD:-0}" = "1" ] || ! "${SSH[@]}" test -f /workspace/e005-bund
 fi
 EXTRA=""; [ -f "$L/tokenizers/ours-def128.json" ] && EXTRA="ours-def128"
 "${SSH[@]}" "tmux kill-session -t e005 2>/dev/null; rm -f /workspace/e005/STOP; tmux new-session -d -s e005 -c /workspace/e005-bundle \
-  'E005_BUNDLE=/workspace/e005-bundle E005_ROOT=/workspace/e005 E005_PHASE=$PHASE E005_USD_PER_H=$USDH E005_USD_LIMIT=$LIMIT E005_START_EPOCH=$START E005_BUDGET_GB=1.5 E005_SELF_DESTRUCT=0 E005_EXTRA_TOKENIZERS=\"$EXTRA\" bash model_ab/run_all.sh 2>&1 | tee -a /workspace/e005/logs-tmux.log; echo KONIEC-RUN_ALL; sleep 36000'"
+  'E005_BUNDLE=/workspace/e005-bundle E005_ROOT=/workspace/e005 E005_PHASE=$PHASE E005_USD_PER_H=$USDH E005_USD_LIMIT=$LIMIT E005_START_EPOCH=$START E005_BUDGET_GB=${E005_BUDGET_GB:-1.4} E005_SELF_DESTRUCT=0 E005_EXTRA_TOKENIZERS=\"$EXTRA\" bash model_ab/run_all.sh 2>&1 | tee -a /workspace/e005/logs-tmux.log; echo KONIEC-RUN_ALL; sleep 36000'"
 echo "start: faza=$PHASE, \$/h=$USDH, limit=$LIMIT, 128k='$EXTRA'. Podglad: model_ab/peek.sh $ID ; straznik: model_ab/watch.sh $ID $LIMIT $USDH"
