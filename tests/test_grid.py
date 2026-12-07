@@ -55,7 +55,7 @@ def test_runda1_zawiera_wymagane_warianty():
     d = g["defaults"]["total_vocab"] - 256
     frac = lambda base: (g["defaults"]["total_vocab"] - 256 - base) / d  # noqa: E731
     assert round(frac(g["defaults"]["base_vocab"]), 2) == 0.25
-    assert round(frac(by["S38"]["base_vocab"]), 2) == 0.37 and round(frac(by["S50"]["base_vocab"]), 2) == 0.50
+    assert round(frac(by["S12"]["base_vocab"]), 2) == 0.12 and by["S0"]["scope"] == "none"
     assert not any(v.get("nest_from") for v in g["variants"])  # 128k w osobnej rundzie
 
 

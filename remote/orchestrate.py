@@ -302,7 +302,8 @@ class Orchestrator:
         self.set_data(step="rozlacznosc")
         k0_dir = raw / f"train-2-{mb}-agent"
         rc = self.run(self.mod("fetch_eval7", "check", "--dev-dir", raw / "dev7", raw / "test", "--train-dir",
-                               raw / "v02pool", k0_dir, "--json-out", RESULTS / "disjointness_v02.json"),
+                               raw / "v02pool", k0_dir, "--json-out", RESULTS / "disjointness_v02.json",
+                               "--max-shared-frac", os.environ.get("MAX_SHARED_FRAC", "0.01")),
                       logs / "data_check.log", check=False)
         self.set_data(step="gotowe", rozlacznosc="ok" if rc == 0 else "UWAGA: patrz disjointness_v02.json")
         if rc != 0 and not DRY:

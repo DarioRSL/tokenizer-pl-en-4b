@@ -954,6 +954,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--pool-dir", type=Path, default=Path("data/raw/v02pool"))
     s.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("check")
+    s.add_argument("--max-shared-frac", type=float, default=0.01, help="dopuszczalny udzial dlugich linii dev obecnych w treningu (wspolne dokumenty zawsze = blad)")
     s.add_argument("--dev-dir", type=Path, nargs="+", default=[Path("data/raw/dev7"), Path("data/raw/test")])
     s.add_argument("--train-dir", type=Path, nargs="+", required=True)
     s.add_argument("--json-out", type=Path, default=None)
@@ -983,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
         info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out)
         print(json.dumps({k: info[k] for k in ("name", "bytes_total", "share_pct_actual", "share_deviation_over_0_5pp")}))
     elif a.cmd == "check":
-        res = run_check(a.dev_dir, a.train_dir)
+        res = run_check(a.dev_dir, a.train_dir, max_shared_frac=a.max_shared_frac)
         if a.json_out:
             a.json_out.parent.mkdir(parents=True, exist_ok=True)
             a.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
