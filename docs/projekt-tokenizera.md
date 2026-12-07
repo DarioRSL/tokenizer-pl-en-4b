@@ -115,3 +115,20 @@ narzedzi to wieksza czesc niz zwykly tekst, a w naszym tescie dymnym (2,9% agent
 zostaje rozbity na 4 tokeny, podczas gdy tokenizer z 11% agenta ma go jako jeden zwykly token (nie
 specjalny, wiec bez ryzyka wstrzykniecia). Ocena: regula z sekcji 4 na zbiorze rozwojowym, a domena agent
 raportowana osobno; przy tej osi strata na PL lub kodzie jest kosztem do decyzji czlowieka, nie bramka.
+
+## 10. Poprawka po E-004 (2026-12-07 wieczorem, przed treningiem tych osi)
+
+1. **Os z sekcji 9 zmieniona przed treningiem.** W naszych danych agentowych (glaive, SWE-agent) napis
+   `<tool_call>` wystepuje 0 razy, wiec samo zwiekszenie udzialu do 15% nie nauczy tego znacznika. Os
+   brzmi teraz: dane agentowe renderowane w formacie Hermes/Qwen (`<tools>`, `<tool_call>`,
+   `<tool_response>` jako zwykly tekst) przy 7% oraz przy 15%. Format to propozycja, decyzja o szablonie
+   czatu nalezy do zespolu.
+2. **Nowa os: udzial superwordow 3/8 i 1/2 przy 64k** (1/8 przegralo z 1/4, a zagniezdzone 128k z 63%
+   superwordow wygralo z osobnym z 25%; wiekszych udzialow przy 64k nie testowano).
+3. **Recykling martwych tokenow** (sekcja 8 pkt 2) na przepisie wybranym w E-004.
+4. **Zbior koncowy** budujemy teraz: zrodla rozlaczne z manifestami danych naszych, tok64k
+   (corpus, bench, bench2) i v8 (v9base56c, v9d, v8). Sha256 trafia do dziennika przed pierwszym
+   pomiarem; mierzymy raz, po ustaleniu kandydatow, i publikujemy wynik niezaleznie od wyniku.
+   Wynik E-004 wzgledem v8 i tok64k na zbiorze rozwojowym traktujemy jako nierozstrzygniety, bo nasze
+   dane treningowe pochodza z tych samych rodzin zrodel co zbior rozwojowy (np. kod:
+   codeparrot-clean-train vs codeparrot-clean-valid).
