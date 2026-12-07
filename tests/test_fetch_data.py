@@ -186,3 +186,93 @@ def test_trening_pomija_dokument_o_identyfikatorze_z_testu():
     sel = fd.select_docs(pf, src, seed=11, exclude_ids=excl)
     assert [d["ids"]["url"] for d in sel.docs] == ["u1", "u3"] or {d["ids"]["url"] for d in sel.docs} == {"u1", "u3"}
     assert sel.dropped_excluded == 1
+
+
+# ---- dodatkowe probki treningowe (id 1-3) ----
+
+def test_pule_rozlaczne_z_proba_0_i_miedzy_soba():
+    n, used0 = 100, 7
+    order = list(range(n))
+    random.Random(fd.SHUFFLE_SEED_TRAIN).shuffle(order)
+    sample0 = set(order[:used0])
+    pools = [fd.sample_pool(n, used0, k) for k in fd.SAMPLE_IDS]
+    for p in pools:
+        assert not set(p) & sample0
+        assert len(p) in (31, 32)  # 93 grup / 3
+    assert len(set().union(*map(set, pools))) == sum(map(len, pools)) == n - used0
+
+
+def test_pule_sa_powtarzalne_i_zle_id_to_blad():
+    assert fd.sample_pool(50, 3, 2) == fd.sample_pool(50, 3, 2)
+    assert fd.sample_pool(50, 3, 1) != fd.sample_pool(50, 3, 2)
+    try:
+        fd.sample_pool(50, 3, 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("id 0 nie jest probka dodatkowa")
+
+
+def test_select_docs_z_gotowa_kolejnoscia_grup():
+    pf = make_pf(n_groups=5, per_group=10)
+    src = make_source(role="train", n_docs=None, byte_quota=10**6)
+    sel = fd.select_docs(pf, src, seed=11, groups=[3, 1])
+    assert pf.read_order == [3, 1] and sel.groups_used == [3, 1]
+
+
+def test_probka_dodatkowa_nie_czyta_grup_probki_0():
+    pf = make_pf(n_groups=20, per_group=10)
+    base = make_source(role="train", n_docs=None, byte_quota=3000)
+    src = fd.sample_source(base, 1, 300)
+    sel = fd.select_sample_docs(pf, src, base, 1, 4, exclude_hashes=frozenset(), exclude_ids=frozenset())
+    order = list(range(20))
+    random.Random(fd.SHUFFLE_SEED_TRAIN).shuffle(order)
+    assert not set(sel.groups_used) & set(order[:4])
+    assert fd.doc_bytes(sel.docs) >= 3000
+
+
+def test_skalowanie_limitu_i_inny_plik_dla_kodu():
+    base = make_source(role="train", n_docs=None, byte_quota=75_000_000, path="a/0000.parquet",
+                       alt_path_template="a/{n:04d}.parquet")
+    assert fd.sample_source(base, 2, 1000).byte_quota == 250_000_000
+    assert fd.sample_source(base, 2, 300).byte_quota == 75_000_000
+    assert fd.sample_source(base, 2, 300).path == "a/0002.parquet"
+    code = next(s for s in fd.SOURCES if s.name == "train_code_python")
+    assert fd.sample_source(code, 1, 300).path == "default/partial-train/0001.parquet"
+    assert sum(fd.scaled_quota(s.byte_quota, 1000) for s in fd.SOURCES if s.role == "train") == 1_000_000_000
+
+
+def test_probka_dodatkowa_pomija_dokumenty_z_testu():
+    pf = make_pf(n_groups=10, per_group=10)
+    base = make_source(role="train", n_docs=None, byte_quota=10**6)
+    src = fd.sample_source(base, 1, 300)
+    pool = fd.sample_pool(10, 2, 1)
+    blocked = pf.groups[pool[0]]["text"][0]
+    sel = fd.select_sample_docs(pf, src, base, 1, 2, exclude_hashes=frozenset({fd.text_hash(blocked)}),
+                                exclude_ids=frozenset())
+    assert blocked not in {d["text"] for d in sel.docs} and sel.dropped_excluded == 1
+
+
+def test_cli_train_mb_tylko_z_id_dodatkowym():
+    import pytest
+    with pytest.raises(SystemExit):
+        fd.parse_args(["--train-mb", "500"])
+    a = fd.parse_args(["--train-sample-id", "2", "--train-mb", "1000"])
+    assert (a.train_sample_id, a.train_mb) == (2, 1000)
+    assert fd.parse_args([]).train_sample_id == 0
+
+
+def test_wpis_manifestu_probki_i_verify(tmp_path):
+    base = make_source(name="s", role="train", n_docs=None, byte_quota=2000)
+    src = fd.sample_source(base, 1, 300)
+    sel = fd.select_sample_docs(make_pf(8, 5), src, base, 1, 2, exclude_hashes=frozenset(), exclude_ids=frozenset())
+    out = fd.write_selection(src, sel, tmp_path, subdir=fd.sample_dir_name(1, 300))
+    assert (tmp_path / "train-1-300" / "s.txt").is_file()
+    entry = fd.build_sample_entry(1, 300, {"s": sel}, {"s": out}, {"s": {"path": "p"}}, {"s": src}, {"s": base},
+                                  {"s": 2}, {"disjoint": True})
+    assert entry["sources"]["s"]["shortfall_bytes"] == 0 and entry["dir"] == "train-1-300"
+    mp = tmp_path / "m.json"
+    mp.write_text(json.dumps({"sources": [], "train_samples": {"1-300": entry}}))
+    assert fd.verify(mp) == 0
+    (tmp_path / "train-1-300" / "s.txt").write_text("x", encoding="utf-8")
+    assert fd.verify(mp) == 1

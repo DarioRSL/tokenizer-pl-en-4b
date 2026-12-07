@@ -23,6 +23,17 @@ Probka treningowa: inne pliki (shardy) niz testowe, mieszanka okolo PL 35% / EN 
 kod 25% / matematyka 7% bajtowo, zakres `--train-bytes`. Dowod rozlacznosci:
 brak wspolnych sum sha256 tekstu oraz brak wspolnych identyfikatorow (id, hash, repo+sciezka).
 
+Dodatkowe probki treningowe (lekcja 2: o ile wynik zalezy od wylosowanej probki):
+    uv run --extra data tokenizer-fetch-data --train-sample-id 1 --train-mb 300
+Probka 0 to ta z pilota (`data/raw/train/`). Probki 1, 2, 3 sa z nia i ze soba ROZLACZNE:
+zrodla z jednym plikiem (fineweb-2, finepdfs, wikipedia, fineweb-edu, finemath) dziela
+grupy wierszy (row groups), ktore NIE weszly do probki 0, na trzy rozlaczne pule (grupa
+o numerze k modulo 3); kod bierze caly inny plik (`partial-train/000<id>.parquet`).
+Zapis do `data/raw/train-<id>-<mb>/`, opis w osobnym kluczu `train_samples` manifestu
+(istniejace klucze zostaja). `--train-mb` skaluje limity bajtow zrodel proporcjonalnie
+(300 MB = udzialy z pilota). Uwaga: pula zrodla bywa mniejsza niz limit (wtedy
+manifest ma `shortfall_bytes`), a ta sama para (id, mb) pobrana drugi raz nadpisuje swoj wpis.
+
 Uzycie (wymaga extra `data`: pyarrow, huggingface_hub):
     uv run --extra data tokenizer-fetch-data
     uv run --extra data tokenizer-fetch-data --verify
@@ -35,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -70,6 +82,8 @@ class Source:
     id_specs: tuple[tuple[str, ...], ...] = ()  # kolumny identyfikatorow (kazda krotka = jeden klucz)
     tally_col: str | None = None  # kolumna licencji per rekord do zliczenia
     revision_note: str = ""
+    # Szablon sciezki innego pliku dla probek 1-3 (`{n}` = numer probki); puste = pule grup wierszy.
+    alt_path_template: str = ""
     # Podglad rewizji uzytej w harnessie, gdy byla zmienna ("main", "refs/convert/parquet").
     upstream_ref: str = ""
 
@@ -138,7 +152,8 @@ SOURCES: tuple[Source, ...] = (
     Source("train_code_python", "train", "code", CODE_TRAIN, CODE_TRAIN_REV, "default/partial-train/0000.parquet",
            "content", "code(python)", LIC_CODE, LIC_CODE_SRC, byte_quota=75_000_000,
            id_specs=(("hash",), ("repo_name", "path")), tally_col="license",
-           revision_note="refs/convert/parquet przypiete do commitu z 2026-12-07"),
+           revision_note="refs/convert/parquet przypiete do commitu z 2026-12-07",
+           alt_path_template="default/partial-train/{n:04d}.parquet"),
     Source("train_math_finemath", "train", "math", FINEMATH, FINEMATH_REV,
            "finemath-4plus/train-00000-of-00064.parquet", "text", "en", LIC_ODC, LIC_ODC_SRC,
            byte_quota=21_000_000, id_specs=(("url",),)),
@@ -166,6 +181,7 @@ class Selection:
     docs: list[dict] = field(default_factory=list)  # {"text", "ids": {spec: value}, "lic": str|None}
     dropped_excluded: int = 0  # odrzucone, bo tekst jest w zbiorze wykluczen (test)
     row_groups_read: int = 0
+    groups_used: list[int] = field(default_factory=list)  # numery grup w kolejnosci czytania
 
 
 def select_docs(
@@ -175,6 +191,7 @@ def select_docs(
     seed: int,
     exclude_hashes: frozenset[str] = frozenset(),
     exclude_ids: frozenset[tuple[str, str, str]] = frozenset(),
+    groups: list[int] | None = None,
 ) -> Selection:
     """Wybiera dokumenty z jednego pliku parquet (obiekt z `num_row_groups` i `iter_batches`).
 
@@ -183,6 +200,9 @@ def select_docs(
     tekstu UTF-8; teksty z `exclude_hashes` oraz dokumenty o identyfikatorze z `exclude_ids`
     (krotki: zbior HF, nazwa klucza, wartosc) pomijamy i liczymy. Ten sam adres URL moze
     miec w innym shardzie inny tekst (inny crawl), wiec sam hash tekstu nie wystarcza.
+
+    `groups`: gotowa kolejnosc grup do czytania (pule dla probek 1-3); bez niej grupy
+    tasujemy ziarnem `seed`.
     """
     cols = [source.text_col]
     for spec in source.id_specs:
@@ -190,8 +210,9 @@ def select_docs(
     if source.tally_col and source.tally_col not in cols:
         cols.append(source.tally_col)
 
-    groups = list(range(pf.num_row_groups))
-    random.Random(seed).shuffle(groups)
+    if groups is None:
+        groups = list(range(pf.num_row_groups))
+        random.Random(seed).shuffle(groups)
 
     sel = Selection()
     seen_in_selection: set[str] = set()
@@ -199,6 +220,7 @@ def select_docs(
     done = False
     for g in groups:
         sel.row_groups_read += 1
+        sel.groups_used.append(g)
         for batch in pf.iter_batches(batch_size=BATCH_SIZE, row_groups=[g], columns=cols):
             data = {c: batch.column(c).to_pylist() for c in cols}
             for i, text in enumerate(data[source.text_col]):
@@ -237,9 +259,11 @@ def as_txt(docs: list[dict]) -> str:
     return "".join(d["text"] if d["text"].endswith("\n") else d["text"] + "\n" for d in docs)
 
 
-def write_selection(source: Source, sel: Selection, out_dir: Path) -> dict:
-    """Zapisuje wybrane dokumenty i zwraca opis wyniku (sciezki, bajty, sha256)."""
-    sub = out_dir / source.role
+def write_selection(source: Source, sel: Selection, out_dir: Path, subdir: str | None = None) -> dict:
+    """Zapisuje wybrane dokumenty i zwraca opis wyniku (sciezki, bajty, sha256).
+
+    Domyslnie do `out_dir/<rola>/`; `subdir` zmienia ten podkatalog (probki 1-3)."""
+    sub = out_dir / (subdir or source.role)
     sub.mkdir(parents=True, exist_ok=True)
     txt_path = sub / f"{source.name}.txt"
     txt_path.write_text(as_txt(sel.docs), encoding="utf-8", newline="")
@@ -373,6 +397,141 @@ def run(out_dir: Path, manifest_path: Path) -> dict:
     return manifest
 
 
+# ---------------------------------------------------------------------------
+# Dodatkowe probki treningowe (id 1-3), rozlaczne z probka 0 i z testem.
+# ---------------------------------------------------------------------------
+
+SAMPLE_IDS = (1, 2, 3)
+POOL_SEED = 12  # tasowanie reszty grup po odjeciu probki 0 (stale: pule maja byc powtarzalne)
+BASE_TRAIN_MB = 300  # suma limitow bajtow probki 0 to 300 000 000
+
+
+def sample_dir_name(sample_id: int, mb: int) -> str:
+    return f"train-{sample_id}-{mb}"
+
+
+def scaled_quota(quota: int, mb: int) -> int:
+    return round(quota * mb / BASE_TRAIN_MB)
+
+
+def sample_pool(n_groups: int, used_by_sample0: int, sample_id: int) -> list[int]:
+    """Pula grup wierszy dla probki 1-3: rozlaczna z probka 0 i z pulami pozostalych id.
+
+    Probka 0 czytala PREFIKS tasowania ziarnem 11 (`used_by_sample0` pierwszych grup).
+    Reszte (posortowana) tasujemy stalym ziarnem i dzielimy na trzy pule: pozycja k modulo 3.
+    """
+    if sample_id not in SAMPLE_IDS:
+        raise ValueError(f"sample_id musi byc jednym z {SAMPLE_IDS}")
+    order = list(range(n_groups))
+    random.Random(SHUFFLE_SEED_TRAIN).shuffle(order)
+    rest = sorted(order[used_by_sample0:])
+    random.Random(POOL_SEED).shuffle(rest)
+    return rest[sample_id - 1 :: len(SAMPLE_IDS)]
+
+
+def sample_source(base: Source, sample_id: int, mb: int) -> Source:
+    """Zrodlo dla probki: limit bajtow skalowany do mb, a plik zmieniony, gdy jest `alt_path_template`."""
+    path = base.alt_path_template.format(n=sample_id) if base.alt_path_template else base.path
+    return dataclasses.replace(base, path=path, byte_quota=scaled_quota(base.byte_quota, mb))
+
+
+def select_sample_docs(
+    pf: Any,
+    source: Source,
+    base: Source,
+    sample_id: int,
+    used_by_sample0: int,
+    *,
+    exclude_hashes: frozenset[str],
+    exclude_ids: frozenset[tuple[str, str, str]],
+) -> Selection:
+    """Wybor dokumentow probki 1-3 z jednego pliku (bez sieci poza `pf`)."""
+    if base.alt_path_template:  # caly inny plik: wlasne tasowanie, rozlacznosc z probka 0 z samego pliku
+        return select_docs(pf, source, seed=SHUFFLE_SEED_TRAIN + sample_id,
+                           exclude_hashes=exclude_hashes, exclude_ids=exclude_ids)
+    pool = sample_pool(pf.num_row_groups, used_by_sample0, sample_id)
+    return select_docs(pf, source, seed=SHUFFLE_SEED_TRAIN, exclude_hashes=exclude_hashes,
+                       exclude_ids=exclude_ids, groups=pool)
+
+
+def build_sample_entry(
+    sample_id: int, mb: int, sels: dict[str, Selection], outputs: dict[str, dict],
+    metas: dict[str, dict], by_name: dict[str, Source], bases: dict[str, Source],
+    used_by_sample0: dict[str, int], dis: dict,
+) -> dict:
+    """Wpis `train_samples[<id>-<mb>]` manifestu."""
+    mix = mix_shares(sels, by_name)
+    sources = {}
+    for name, sel in sels.items():
+        s, got = by_name[name], doc_bytes(sel.docs)
+        sources[name] = {
+            "repo_id": s.repo, "revision": s.revision, "file": metas[name],
+            "how": ("caly inny plik niz probka 0 (szablon " + bases[name].alt_path_template + ")")
+                   if bases[name].alt_path_template else
+                   f"pula grup wierszy rozlaczna z probka 0 (probka 0 czytala {used_by_sample0[name]} grup)",
+            "byte_quota": s.byte_quota, "bytes_utf8": got,
+            "shortfall_bytes": max(0, s.byte_quota - got),
+            "docs": len(sel.docs), "row_groups_read": sel.row_groups_read,
+            "row_groups_used": sorted(sel.groups_used),
+            "dropped_as_in_test_by_hash_or_id": sel.dropped_excluded,
+            "output": outputs[name],
+        }
+    return {
+        "sample_id": sample_id, "train_mb": mb, "created": dt.date.today().isoformat(),
+        "dir": sample_dir_name(sample_id, mb),
+        "procedure": f"probki 1-3: pule grup (ziarno {SHUFFLE_SEED_TRAIN}, pula {POOL_SEED}, modulo 3) albo inny plik; "
+                     f"limity bajtow = limity pilota * {mb}/{BASE_TRAIN_MB}",
+        "sources": sources, "train_mix": mix, "disjointness_from_test": dis,
+        "disjoint_from_sample0": "z konstrukcji: inne grupy wierszy tego samego pliku albo inny plik; "
+                                 "sprawdzenie recznie: pola row_groups_used vs row_groups_read w sources probki 0",
+    }
+
+
+def run_sample(out_dir: Path, manifest_path: Path, sample_id: int, mb: int) -> dict:
+    """Pobiera probke 1-3: testy sa odtwarzane jak w `run` (do wykluczen i dowodu rozlacznosci)."""
+    if not manifest_path.is_file():
+        raise SystemExit(f"Brak {manifest_path}: najpierw pilot (probka 0), bo jej grupy trzeba wykluczyc.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    used0 = {s["name"]: s["selection"]["row_groups_read"] for s in manifest["sources"] if s["role"] == "train"}
+    test_sha = {s["name"]: s["output"]["txt_sha256"] for s in manifest["sources"] if s["role"] == "test"}
+    bases = {s.name: s for s in SOURCES if s.role == "train"}
+    by_name = {s.name: s for s in SOURCES if s.role == "test"}
+
+    tests: dict[str, Selection] = {}
+    for s in SOURCES:
+        if s.role != "test":
+            continue
+        print(f"[test] {s.name}", flush=True)
+        tests[s.name] = select_docs(open_parquet(s), s, seed=SHUFFLE_SEED_TEST)
+        got = hashlib.sha256(as_txt(tests[s.name].docs).encode("utf-8")).hexdigest()
+        if test_sha.get(s.name) != got:
+            raise SystemExit(f"Test {s.name} rozni sie od manifestu (zbior sie zmienil?): przerywam.")
+    exclude = frozenset(text_hash(d["text"]) for sel in tests.values() for d in sel.docs)
+    exclude_ids = frozenset(id_keys(tests, by_name))
+
+    sels: dict[str, Selection] = {}
+    outputs: dict[str, dict] = {}
+    metas: dict[str, dict] = {}
+    for name, base in bases.items():
+        src = sample_source(base, sample_id, mb)
+        by_name[name] = src
+        print(f"[train {sample_id}-{mb}] {name} ({src.path}, limit {src.byte_quota})", flush=True)
+        sels[name] = select_sample_docs(open_parquet(src), src, base, sample_id, used0[name],
+                                        exclude_hashes=exclude, exclude_ids=exclude_ids)
+        outputs[name] = write_selection(src, sels[name], out_dir, subdir=sample_dir_name(sample_id, mb))
+        metas[name] = hub_file_meta(src)
+        short = max(0, src.byte_quota - doc_bytes(sels[name].docs))
+        print(f"  docs={len(sels[name].docs)} bytes={doc_bytes(sels[name].docs)}"
+              + (f"  UWAGA: brakuje {short} B (pula za mala)" if short else ""), flush=True)
+
+    dis = disjointness(tests, sels, by_name)
+    entry = build_sample_entry(sample_id, mb, sels, outputs, metas, by_name, bases, used0, dis)
+    manifest.setdefault("train_samples", {})[f"{sample_id}-{mb}"] = entry
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"manifest: {manifest_path}  klucz train_samples[{sample_id}-{mb}]  rozlaczne z testem: {dis['disjoint']}")
+    return entry
+
+
 def build_manifest(
     tests: dict[str, Selection],
     trains: dict[str, Selection],
@@ -446,6 +605,12 @@ def verify(manifest_path: Path) -> int:
                 ok = p.is_file() and sha256_file(p) == s["output"][sha_key]
                 print(("OK   " if ok else "ZLE  ") + str(p))
                 bad += not ok
+    for entry in manifest.get("train_samples", {}).values():
+        for src in entry["sources"].values():
+            p = Path(src["output"]["txt"])
+            ok = p.is_file() and sha256_file(p) == src["output"]["txt_sha256"]
+            print(("OK   " if ok else "ZLE  ") + str(p))
+            bad += not ok
     return 1 if bad else 0
 
 
@@ -454,7 +619,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=Path("data/raw"))
     p.add_argument("--manifest", type=Path, default=Path("data/manifest.json"))
     p.add_argument("--verify", action="store_true", help="tylko sprawdz sumy sha256 wg manifestu")
-    return p.parse_args(argv)
+    p.add_argument("--train-sample-id", type=int, choices=(0,) + SAMPLE_IDS, default=0,
+                   help="0 = pilot (domyslnie); 1-3 = inna probka treningowa, rozlaczna z 0 i z testem")
+    p.add_argument("--train-mb", type=int, default=None,
+                   help="rozmiar probki 1-3 w MB (domyslnie 300); tylko z --train-sample-id 1-3")
+    args = p.parse_args(argv)
+    if args.train_sample_id == 0 and args.train_mb is not None:
+        p.error("--train-mb dziala tylko z --train-sample-id 1, 2 albo 3 (probka 0 to pilot, stale 300 MB)")
+    if args.train_mb is not None and args.train_mb < 1:
+        p.error("--train-mb musi byc dodatnie")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -462,7 +636,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         return verify(args.manifest)
     try:
-        run(args.out, args.manifest)
+        if args.train_sample_id:
+            run_sample(args.out, args.manifest, args.train_sample_id, args.train_mb or BASE_TRAIN_MB)
+        else:
+            run(args.out, args.manifest)
     except ImportError as e:
         print(f"Brak biblioteki ({e}). Uruchom: uv run --extra data tokenizer-fetch-data", file=sys.stderr)
         return 2
