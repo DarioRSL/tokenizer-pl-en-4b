@@ -70,3 +70,20 @@ na tych samych danych. To wymaga GPU i jest osobna decyzja.
 
 d_model i tied/untied embeddingi, wagi domen w mieszance pretreningu, szablon czatu i format
 wywolan narzedzi, czy llama.cpp jest twardym wymaganiem.
+
+## 7. Poprawka przed treningiem (2026-12-07, przed pierwszym wariantem E-004)
+
+Zapisana po zbudowaniu narzedzi, przed treningiem jakiegokolwiek kandydata na 300 MB.
+Nie zmienia reguly wyboru z sekcji 4.
+
+1. **Regex bazy: `o200k-nl` zamiast golego o200k.** W o200k galaz interpunkcji dokleja `\r\n`,
+   wiec granica przed nowa linia nie bylaby granica bazy i czesc tokenow (np. `".\n"`) bylaby
+   nieosiagalna w tokenizerze dwuetapowym. Koszt tej zmiany zmierzymy jako ablacje: zwykle BPE na
+   o200k (E-001) kontra zwykle BPE na `o200k-nl`, ta sama probka.
+2. **Siatka ablacji przy 64k (pelna):** domyslny; bez superwordow; zakres `words4`; superwordy 1/8;
+   `\n` sklejone z wcieciem; cyfry 3 od prawej; NFD 0%; dane 1 GB.
+   **Przy 128k (ograniczona, z powodu czasu):** domyslny trenowany osobno; domyslny zagniezdzony na 64k;
+   bez superwordow. Zmiany przyjete przy 64k przenosimy na 128k i potwierdzamy jednym pomiarem.
+3. **Zbior rozwojowy dla agenta:** wiersze z tych samych zrodel co dane agentowe (glaive, SWE-agent),
+   rozlaczne z probka treningowa. Oznaczone jako "te same zrodla co trening", wiec zawyzaja wynik
+   agenta wszystkich naszych wariantow jednakowo; do porownan miedzy naszymi wariantami, nie z obcymi.
