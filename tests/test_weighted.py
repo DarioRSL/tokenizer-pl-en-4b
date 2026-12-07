@@ -226,3 +226,24 @@ def test_rowne_i_kod_mocny_udzialy_grup():
         d = w.wczytaj_wagi(ROOT / "configs" / "wagi" / f"{nazwa}.json")
         suma = sum(d["wagi"].values())
         assert sum(d["wagi"][x] for x in d["grupy"]["kod"]) / suma == pytest.approx(kod)
+
+
+def test_ostrzezenia_grup_nieznane_zerowe_i_puste():
+    assert w.ostrzezenia_grup({"a": 1, "b": 1}, {"x": ["a"], "y": ["b"]}) == []
+    o = w.ostrzezenia_grup({"a": 1, "b": 0}, {"x": ["a", "zzz"], "y": ["b"], "z": ["nic"]})
+    tekst = "\n".join(o)
+    assert "zzz" in tekst and "z waga 0" in tekst
+    assert "grupa 'y' nie ma zadnej domeny" in tekst and "grupa 'z' nie ma zadnej domeny" in tekst
+
+
+def test_publiczne_zestawy_wag_grupy_i_udzialy():
+    for nazwa, kod in (("publiczne-rowne", 0.25), ("publiczne-kod-mocny", 40 / 90), ("publiczne-pl-mocny", 0.2)):
+        d = w.wczytaj_wagi(ROOT / "configs" / "wagi" / f"{nazwa}.json")
+        assert w.ostrzezenia_grup(d["wagi"], d["grupy"]) == []
+        assert sum(d["wagi"][x] for x in d["grupy"]["kod"]) / sum(d["wagi"].values()) == pytest.approx(kod)
+        assert "agent" not in d["grupy"]
+
+
+def test_brak_domeny_z_waga_w_wynikach_to_blad_nie_cichy_pomin():
+    with pytest.raises(ValueError, match="nie ma wynikow dla domen"):
+        w.sprawdz_zgodnosc(tabela_reczna(), {"d1": 1, "d2": 1, "agent": 1}, "X")

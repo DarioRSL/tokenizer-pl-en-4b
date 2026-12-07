@@ -222,6 +222,21 @@ def uklad_grup(wagi: dict[str, float], grupy: dict[str, list[str]] | None) -> tu
     )
 
 
+def ostrzezenia_grup(wagi: dict[str, float], grupy: dict[str, list[str]] | None) -> list[str]:
+    """Ostrzega o grupach, ktore po cichu nic nie wnosza: domeny spoza 'wagi' lub z waga 0 oraz puste grupy."""
+    ostrz = []
+    for g, lista in (grupy or {}).items():
+        nieznane = [d for d in lista if d not in wagi]
+        zerowe = [d for d in lista if d in wagi and wagi[d] <= 0]
+        if nieznane:
+            ostrz.append(f"grupa {g!r} wymienia domeny, ktorych nie ma w 'wagi' (pominiete): {', '.join(nieznane)}")
+        if zerowe:
+            ostrz.append(f"grupa {g!r} wymienia domeny z waga 0 (pominiete): {', '.join(zerowe)}")
+        if not any(wagi.get(d, 0) > 0 for d in lista):
+            ostrz.append(f"grupa {g!r} nie ma zadnej domeny z waga > 0: nie bierze udzialu w losowaniu Dirichleta")
+    return ostrz
+
+
 def odpornosc_dirichlet(
     bpt: dict[str, dict[str, float]],
     domeny: list[str],
@@ -361,6 +376,7 @@ def analizuj(
     if dane_wag.get("status") == "przyklad":
         ostrz.append(f"zestaw wag '{dane_wag.get('nazwa', '?')}' ma status 'przyklad': wagi sa ilustracyjne, nie decyzja zespolu")
     wagi_all = normalizuj({d: w for d, w in wagi_surowe.items() if w > 0})
+    ostrz += ostrzezenia_grup(wagi_surowe, dane_wag.get("grupy"))
     domeny = sorted(wagi_all)
     tok = sorted(tabela)
     bpt = {t: {d: tabela[t][d].bpt for d in domeny} for t in tok}
