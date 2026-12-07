@@ -62,6 +62,36 @@ przy osobnych ("untied") dwa razy. Podajemy to jako % calego modelu (4,2 mld par
 Przyklad rachunku (d_model = 3072, tied): 64 000 x 3072 = ok. 197 mln = ok. 4,7%.
 To jest koszt, ktory wiekszy slownik musi "odrobic" krotszymi sekwencjami.
 
+## Regula decyzji o rozmiarze slownika (zarejestrowana 2026-12-07, przed pomiarem krzywej)
+
+**Status: ZAMROZONE 2026-12-07**, przed zobaczeniem wynikow pilota E-001 (krzywa B/tok od V).
+
+Pytanie: czy slownik 128k (albo 100k) oplaca sie w modelu ~4.2B bardziej niz 64k.
+
+Mechanizm: wiekszy slownik skraca tekst (mniej tokenow), ale kazdy token kosztuje wiecej,
+bo warstwa wyjsciowa wybiera sposrod V tokenow (koszt 2 x d_model x V operacji na token).
+Koszt na bajt tekstu = (operacje na token) / (bajty na token).
+
+Regula: wiekszy slownik "splaca sie" kosztowo tylko wtedy, gdy **wazony wynik tokeny/bajt
+(agregacja (b) z `docs/benchmark-wazony.md`) poprawia sie o wiecej niz X% na kazde
+podwojenie slownika**, gdzie X to udzial warstwy wyjsciowej w operacjach na token przy 64k:
+
+| d_model | X (prog na podwojenie, 64k -> 128k) |
+|---|---|
+| 2560 | ok. 3,9% |
+| 3072 | ok. 4,7% |
+| 4096 | ok. 6,2% |
+
+(X = d_model x 64 000 / 4,2 mld; nie zalezy od tied/untied, bo odczyt embeddingu nie kosztuje
+operacji. Tied/untied zmienia pamiec, nie ten rachunek.) Prawdziwe d_model modelu 4.2B
+trzeba dostac od zespolu; do tego czasu podajemy zakres.
+
+Wynik w przedziale X (przedzial ufnosci obejmuje prog) = "nie rozstrzygniete", nie "tak".
+Uwagi z gory: to argument kosztowy, nie jakosciowy (o jakosci rozstrzyga A/B na malych
+modelach); krzywa z pilota to zwykly BPE, a kandydaci zespolu uzywaja superwordow, wiec
+nachylenie moze sie nie przenosic. Dla malych modeli rodziny (draft) prog jest duzo wyzszy
+(patrz `docs/rodzina-modeli.md`).
+
 ## Czego te progi NIE rozstrzygaja
 
 Progi sa bramka techniczna dla tokenizera. O tym, czy model wytrenowany na danym slowniku
