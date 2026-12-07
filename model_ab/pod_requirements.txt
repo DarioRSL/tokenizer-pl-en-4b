@@ -1,0 +1,6 @@
+# Zaleznosci na podzie (obraz PyTorch z CUDA >= 12.8; torch zwykle jest w obrazie). Wersje przypiete do tych z repo.
+tokenizers==0.23.3
+numpy>=2.0
+pyarrow>=17
+huggingface_hub>=0.30
+vastai
