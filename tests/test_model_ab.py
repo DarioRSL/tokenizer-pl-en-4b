@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -217,3 +218,87 @@ def test_build_corpus_pools_mix_eval_disjoint_and_shortfall(tmp_path):
     spec["budget_bytes"] = 10_000_000  # za duzy wzgledem puli -> blad, a nie cichy niedobor
     with pytest.raises(SystemExit):
         BC.build(spec, tmp_path / "c3", seed=3)
+
+
+# ---------------------------------------------------------------- obserwowalnosc i straznicy (atrapy, bez sieci)
+def _mk_status(phase="train", step=10, util=90.0, ts=0.0, **kw):
+    s = {"phase": phase, "ts": ts, "gpu_util_mean": util, "active_runs": [{"run": "t/s1", "step": step}], "done_runs": 0, "guard": "ok"}
+    s.update(kw)
+    return s
+
+
+def test_watch_decisions_on_mock():
+    from model_ab import watch as W
+
+    inst = {"actual_status": "running"}
+    kw = dict(usd_limit=30.0, usd_per_h=1.0)
+    t0 = 1_000_000.0
+    st = W.State(start_wall=t0)
+    # zdrowy przebieg
+    assert W.decide(st, t0 + 900, inst, _mk_status(ts=t0 + 900, step=10), "", **kw)[0] is None
+    assert W.decide(st, t0 + 1800, inst, _mk_status(ts=t0 + 1800, step=60), "", **kw)[0] is None
+    # bezczynnosc GPU: dwa odczyty < 10%
+    assert W.decide(st, t0 + 2700, inst, _mk_status(ts=t0 + 2700, step=90, util=3), "", **kw)[0] is None
+    assert W.decide(st, t0 + 3600, inst, _mk_status(ts=t0 + 3600, step=120, util=2), "", **kw)[0] == 4
+    # brak postepu kroku > 20 min (status swiezy, krok ten sam)
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0, inst, _mk_status(ts=t0, step=5), "", **kw)[0] is None
+    assert W.decide(st, t0 + 1300, inst, _mk_status(ts=t0 + 1300, step=5), "", **kw)[0] == 5
+    # status.json nieswiezy
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0, inst, _mk_status(ts=t0), "", **kw)[0] is None
+    assert W.decide(st, t0 + 1500, inst, _mk_status(ts=t0), "", **kw)[0] == 5
+    # blad SSH dwa razy z rzedu; jeden blad nie wystarcza; udany odczyt zeruje licznik
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0, inst, None, "timeout", **kw)[0] is None
+    assert W.decide(st, t0 + 900, inst, _mk_status(ts=t0 + 900), "", **kw)[0] is None
+    assert W.decide(st, t0 + 1800, inst, None, "timeout", **kw)[0] is None
+    assert W.decide(st, t0 + 2700, inst, None, "timeout", **kw)[0] == 3
+    # koszt > 90% limitu (30 h x $1 = 30; 27,1 h > 27)
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0 + 27.1 * 3600, inst, _mk_status(ts=t0 + 27.1 * 3600), "", **kw)[0] == 6
+    # done, instancja zniknela, faza failed
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0, inst, _mk_status(phase="done", ts=t0), "", **kw)[0] == 10
+    assert W.decide(st, t0, None, None, "x", **kw)[0] == 2
+    assert W.decide(st, t0, inst, _mk_status(phase="failed", ts=t0), "", **kw)[0] == 7
+    # faza data: GPU bezczynne to norma, ale > 90 min = 8
+    st = W.State(start_wall=t0)
+    assert W.decide(st, t0, inst, _mk_status(phase="data", util=0, ts=t0), "", **kw)[0] is None
+    assert W.decide(st, t0 + 5500, inst, _mk_status(phase="data", util=0, ts=t0 + 5500), "", **kw)[0] == 8
+
+
+def test_status_daemon_snapshot_and_cost_guard(tmp_path, monkeypatch):
+    from model_ab import status as S
+
+    root = tmp_path
+    for d in ("runs/t1/s1", "tok/t1", "logs"):
+        (root / d).mkdir(parents=True)
+    monkeypatch.setenv("E005_TOKENIZERS", "t1")
+    monkeypatch.setenv("E005_EXTRA_TOKENIZERS", "t1-128")
+    monkeypatch.setenv("E005_SEEDS", "1")
+    monkeypatch.setenv("E005_TOKENS_PER_RUN", "400000000")
+    monkeypatch.setenv("E005_PILOT", "0")
+    now = 2_000_000.0
+    (root / "START_TS").write_text(str(now - 3600))   # 1 h temu
+    (root / "phase.json").write_text(json.dumps({"phase": "train", "detail": ""}))
+    (root / "calib64.json").write_text(json.dumps({"tok_s_per_gpu": 100_000}))
+    log = root / "runs/t1/s1/train_log.jsonl"
+    log.write_text("\n".join(json.dumps(x) for x in [
+        {"start": {"steps": 1000}}, {"step": 100, "loss_nats_tok": 5.0, "tok_s": 100_000, "train_bpb_est": 2.1, "lr": 1e-3}]) + "\n")
+    os.utime(log, (now, now))
+    (root / "logs/train.log").write_text("ok\nBLAD t1 seed 1\n")
+    # tanio: projekcja ponizej limitu, guard ok
+    st = S.snapshot(root, usd_per_h=1.0, usd_limit=30.0, now=now)
+    assert st["guard"] == "ok" and st["step"] == 100 and st["steps"] == 1000 and "BLAD" in st["last_error"]
+    assert st["usd_spent_est"] == 1.0 and st["eta_h"] > 0
+    # drogo: $/h tak duze, ze projekcja > limit -> najpierw SKIP_EXTRA, potem (drugi odczyt) STOP
+    st = S.snapshot(root, usd_per_h=20.0, usd_limit=30.0, now=now)
+    assert (root / "SKIP_EXTRA").exists() and not (root / "STOP").exists()
+    st = S.snapshot(root, usd_per_h=20.0, usd_limit=30.0, now=now)
+    assert (root / "STOP").exists() and st["guard"].startswith("STOP")
+    # twardy stop z wydatku niezaleznie od projekcji
+    (root / "STOP").unlink()
+    (root / "START_TS").write_text(str(now - 29 * 3600))
+    st = S.snapshot(root, usd_per_h=1.0, usd_limit=30.0, now=now)
+    assert (root / "STOP").exists() and "wydatek" in st["guard"]

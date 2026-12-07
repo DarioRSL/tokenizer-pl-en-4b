@@ -1,10 +1,12 @@
 # E-005: male modele rozniace sie tylko tokenizerem - plan (prerejestracja)
 
-**Status: SZKIC, NIE ZAMROZONE.** Zamraza koordynator (commit z data) PRZED treningiem pierwszego modelu.
+**Status: GOTOWE DO ZAMROZENIA (2026-12-07, wieczor). Start GPU wstrzymany decyzja Dario; nic nie uruchamiano na Vast.**
+Zamraza koordynator (commit z data) PRZED treningiem pierwszego modelu. Zmiany wzgledem szkicu: sekcja 15.
 Po zamrozeniu nie zmieniamy hipotez, reguly decyzji ani kontrastow glownych po zobaczeniu wynikow.
 Kod: `model_ab/`, testy: `tests/test_model_ab.py`, smoke: `artifacts/e005-smoke/` (poza gitem).
 Stan 2026-12-07: kod i smoke przeszly na MPS (Mac) i CPU; **nic nie uruchamiano na CUDA** (`torch.compile`,
-bf16 i dobor `--micro-bs` na GPU sa nieprzetestowane), zadna instancja GPU nie byla startowana.
+bf16 i dobor `--micro-bs` na GPU sa nieprzetestowane; to sprawdza faza `calib`), zadna instancja GPU nie byla startowana.
+Limit kosztu calosci: **30 USD (twardy)**, instancja na koncie vast Fabryki.
 
 ## 1. Pytanie i co test rozstrzyga
 
@@ -63,16 +65,17 @@ Optymalizator i harmonogram (identyczne): AdamW (beta 0,9 / 0,95, eps 1e-8), szc
 2% postepu, cosinus do 10% szczytu, weight decay 0,1 (macierze poza embeddingami), clip normy 1,0, bf16
 (autocast) na CUDA, partia 131 072 tokenow na krok. **Harmonogram jest liczony od postepu przebiegu (krok /
 liczba krokow), nie od numeru kroku**, wiec ma ten sam ksztalt w bajtach mimo roznej liczby krokow.
-LR 1e-3 to wartosc zachowawcza, **niestrojona**; pilot P0 (sekcja 10) sprawdza 3 wartosci LR na jednym
-tokenizerze zanim zamrozimy.
+LR 1e-3 to wartosc zachowawcza, **niestrojona**. Pilot (sekcja 10) wybiera LR z {5e-4, 1e-3, 2e-3} **regula zapisana tu z gory**
+(najnizsza srednia wazona BPB na DWOCH tokenizerach, naszym i Ani, remis = 1e-3), wartosc trafia do `lr.txt` i do `results.json`; zamrazamy regule, nie wartosc.
 
 ## 4. Dane: ten sam tekst, ten sam budzet bajtow, rozlaczne z tokenizerami
 
-**Budzet:** propozycja **3,0 GB tekstu na model** (po obrobce: NFC, bez napisow `<|...|>`, dokumenty 200 < znaki < 60 000).
-Uzasadnienie: 2 GB (ok. 7 tok/param razem) to dolna granica sensownosci i najtansza opcja (koszt x0,67);
-3 GB to kompromis (0,67-0,76 mld tokenow, 5-6 tys. krokow, macierz 4 x 3 za ok. $12-20, sekcja 8); 4 GB daje
-koszt x1,33 bez zmiany jakosci wniosku o rzedzie wielkosci. Wiecej tekstu sciagaloby tez problem
-zrodel kodu (sekcja 4.2). Decyzja Dario: 2 / 3 / 4 GB.
+**Budzet: 2,0 GB tekstu na model** (po obrobce: NFC, bez napisow `<|...|>`, dokumenty 200 < znaki < 60 000), ok. 0,41-0,51 mld tokenow, 3,1-3,9 tys. krokow,
+ok. 7 tokenow na parametr (razem), ok. 7-8 na parametr ciala. Powod wyboru 2 GB zamiast 3 GB: **pula kodu**. Wymagane 25% mieszanki to 500 MB kodu na trening (750 MB przy 3 GB) plus eval;
+surowa pula `the-stack-smol-xl` dla 8 jezykow to ok. 833 MB JSON (suma wag w `data_spec.json`), po filtrze licencji (MIT/Apache/BSD/ISC/...) i dlugosci (< 60 000 znakow)
+zostanie wyraznie mniej (rzedu 60-85%, **nie zmierzone**: niczego nie pobierano). 3 GB prawie na pewno skonczyloby sie bledem `NIEDOBOR`, 2 GB ma szanse sie zmiescic, a jesli nie,
+`build_corpus` konczy sie bledem zanim sciagnie PL i EN (kod jest budowany pierwszy, kilka minut platnego czasu), i wtedy koordynator zmniejsza mieszanke kodu albo budzet (patrz sekcja 14, ryzyka).
+Koszt 2 GB to ok. x0,67 kosztu 3 GB. Wiecej tekstu nie jest potrzebne do pytania "czy roznica przekracza szum", a oszczednosc pozwala wlaczyc pilot LR i ramie 128k w limicie 30 USD.
 
 **Mieszanka (jak trening tokenizera, udzialy bajtowe):** PL 35 / EN 28 / kod 25 / agent 7 / matematyka 5.
 Kazdy shard (16 MB, granice na dokumentach, ten sam dla wszystkich tokenizerow) zawiera te proporcje, wiec
@@ -89,7 +92,7 @@ dowolny prefiks shardow ma te sama mieszanke.
   liste (shard, bajty) i jej sha256; `analyze.py` sprawdza rownosc listy miedzy tokenizerami dla kazdego ziarna
   oraz rownosc bajtow evalu.
 - **Skutek uboczny, ktory jest czescia pomiaru:** rozne tokenizery maja rozna liczbe tokenow, wiec rozna
-  liczbe krokow (smoke: 210 vs 217; w pelnej skali ok. 5 070 vs 5 830 krokow przy 131k tokenow/krok). Lepszy
+  liczbe krokow (smoke: 210 vs 217; w pelnej skali przy 2 GB ok. 3 380 vs 3 890 krokow przy 131k tokenow/krok). Lepszy
   kompresor robi mniej krokow gradientu na ten sam tekst i zuzywa mniej FLOPs. Raportujemy kroki i FLOPs per
   tokenizer obok BPB. Alternatywa "te same kroki" (partia stala w bajtach) zmieniłaby pytanie na "jakosc przy
   rownym koszcie krokow" i nie jest rejestrowana.
@@ -157,7 +160,7 @@ roznia, roznica jest mierzalnym wkladem "wiekszego okna w bajtach" i opisujemy j
 
 ## 6. Ziarna, statystyka, regula decyzji
 
-- **3 ziarna na tokenizer** (te same ziarna 1, 2, 3 dla wszystkich, wiec porownania sa sparowane). Ziarno zmienia
+- **3 ziarna na tokenizer** (ziarno 0 zarezerwowane dla pilota LR, poza macierza) (te same ziarna 1, 2, 3 dla wszystkich, wiec porownania sa sparowane). Ziarno zmienia
   inicjalizacje i kolejnosc shardow, nie zestaw tekstu. 3 ziarna daja tylko przyblizony rozrzut; nie udajemy,
   ze to wystarczy do estymaty wariancji.
 - Przedzial roznicy: bootstrap sparowany po dokumentach (2000 losowan, ziarno 20261207), te same dokumenty dla obu modeli,
@@ -169,7 +172,7 @@ roznia, roznica jest mierzalnym wkladem "wiekszego okna w bajtach" i opisujemy j
 - Wynik pokazujemy per domena (czy zysk nie jest kosztem innej) i z krokami/FLOPs per tokenizer.
 - Wniosek o rozmiarze slownika dla 4,2B NIE wynika z tego testu bez dodatkowego zalozenia o przenoszeniu skali.
 
-## 7. Szacunek obliczen (`python -m model_ab.estimate --budget-gb 3`)
+## 7. Szacunek obliczen (`python -m model_ab.estimate --budget-gb 2`; tabela ponizej jest policzona dla 3 GB: dla 2 GB tokeny, kroki i FLOPs x0,667)
 
 B/tok mieszanki to srednia harmoniczna z B/tok per domena (pomiar 2026-12-07 na zestawach testowych repo):
 nasz def64 4,514; nasz bez superwordow 3,925; Ania tok64k 4,365; v8 4,388; nasz def128 4,913.
@@ -185,54 +188,37 @@ FLOPs trening na token: 6 x (cialo + macierz wyjsciowa) + 12 x L x d x ctx (uwag
 | Slayer v8 | 0,684 mld | 5 216 | 5,51e17 | 2,50e17 | 4,22e17 |
 | nasz def128 (ramie inf.) | 0,611 mld | 4 659 | 6,46e17 | 2,23e17 | 5,31e17 |
 
-**Macierz 4 tokenizery x 3 ziarna: 6,8e18 FLOPs** (z ramieniem 128k x 3: 8,7e18; 2 GB: x0,67; 4 GB: x1,33).
+**Macierz 4 tokenizery x 3 ziarna: 6,8e18 FLOPs przy 3 GB; przy wybranych 2 GB 4,5e18** (z ramieniem 128k x 3: 5,8e18). Przebiegi 2 GB: nasz 0,443 mld tok / 3 380 krokow / 3,57e17 FLOPs; nosuper 0,510 / 3 888 / 4,11e17; Ania 0,458 / 3 496 / 3,69e17; v8 0,456 / 3 477 / 3,67e17; 128k 0,407 / 3 106 / 4,31e17.
 Zwracamy uwage: 128k ma mniej tokenow, ale WIECEJ FLOPs na przebieg (wieksze logity), czyli w tym rezimie
 koszt na bajt rosnie (zgodne z `docs/rodzina-modeli.md`).
 
 ## 8. Wybor GPU: tylko odczyt cen (zadnej instancji nie startowano)
 
-Odczyt: **2026-12-07, 18:05 CET** (pierwszy odczyt 17:53, ceny zmienily sie w ciagu minut: oferta 4x A100 PCIe w Estonii za 2,61 USD/h zniknela,
-nastepna kosztuje 2,88), CLI `vastai` z kluczem konta Fabryki podanym jawnie `--api-key` (uwaga: domyslny plik klucza CLI
-`~/.config/vastai/vast_api_key` moze wskazywac konto prywatne, wiec ZAWSZE podawaj `--api-key`).
-Filtry: `reliability>=0.98 disk_space>=150 inet_down>=500 cuda_vers>=12.8 rentable=true verified=true` (dla 5090 `cuda_vers>=12.4` zwraca 0 ofert,
-dlatego wszedzie 12.8), wyniki po cenie, hosty z Chin odrzucone po stronie klienta (pobieranie z Hugging Face moze nie dzialac); lista zwraca
-maks. 64 oferty na zapytanie. Dane surowe (bez klucza): `artifacts/e005-smoke/offers_20261207.json`. **Konto Fabryki: kredyt $32,94** (`balance` 0, `credit` 32,94).
+**Ceny odczytane 2026-12-07 ok. 18:27 CET i beda do ponownego sprawdzenia przy faktycznym starcie** (ceny i dostepnosc zmieniaja sie w ciagu minut; odczyt 18:05 dal inne
+oferty i ceny). Odczyt CLI `vastai search offers` z kluczem konta Fabryki podanym jawnie `--api-key` (domyslny plik klucza CLI `~/.config/vastai/vast_api_key` moze wskazywac konto prywatne).
+Filtry: `reliability>=0.98 disk_space>=150 inet_down>=500 cuda_vers>=12.8 rentable=true verified=true`, po jednej klasie GPU (A100 PCIe/SXM4, H100 SXM/NVL, L40S, RTX 4090/5090), hosty z Chin odrzucone,
+maks. 64 oferty na zapytanie. Skrypt zestawienia: `python -m model_ab.estimate --offers <plik>`; dane surowe z 18:05: `artifacts/e005-smoke/offers_20261207.json`.
+**Saldo konta Fabryki: kredyt 29,79 USD** (18:27; o 3,15 USD mniej niz w odczycie 18:05, patrz ryzyka w sekcji 14: na koncie dzialaja DWIE cudze instancje, 5090 po 0,67 USD/h i 8x RTX 4090 `tokab-30m` po 3,04 USD/h).
 
-**Dwa modele przepustowosci (nie wiemy, ktory jest blizej prawdy, wiec pokazujemy oba):**
-- **M1 (szczyt x MFU):** szczytowe bf16 dense wg producentow, z pamieci: H100 SXM 989, H100 NVL 835, A100 312, RTX 4090 165, RTX 5090 ok. 210, L40S 362 TFLOPS;
-  MFU 0,28 dla H100, 0,35 dla reszty (maly model d=640 jest bardziej ograniczony pamiecia i narzutem niz duzy; publiczne wyniki nanoGPT/llm.c dla 124M
-  to rzad 30-45% na A100/H100, z pamieci, niezweryfikowane). Wariant pesymistyczny: MFU x0,7 (koszt ok. +40%).
-- **M2 (dlperf Vast):** przepustowosc proporcjonalna do `dlperf` na GPU z oferty, kotwica = czas A100 z M1. `dlperf` to wlasny benchmark Vast, bardzo niestabilny miedzy
-  hostami (RTX 4090: 34,8 u jednego, 97,7 u drugiego; A100: 83-117) i stawia 4090 na poziomie A100 oraz 5090 na dwukrotnie wyzej, czego szczyty producentow
-  nie potwierdzaja. Kolumna `total_flops` Vast NIE jest bf16 (H100 54, RTX 4090 81) i nie jest uzywana.
-**Dolna kontrola na MPS (fp32, model 103M):** ok. 4 000 tok/s (196 s na 6 krokow), czyli ok. 46 h na jeden przebieg; Mac sluzy tylko do smoke.
-Rozstrzygnie pomiar na instancji: `E005_PHASE=calib` (`bench_speed.py`, kilka minut, losowe tokeny, prawdziwe tok/s i prognoza godzin macierzy) PRZED oplaceniem danych.
+Modele przepustowosci (nie wiemy, ktory jest blizej prawdy, wiec oba): **M1** szczyt bf16 producenta x MFU (0,28 H100, 0,35 reszta), **M2** proporcjonalnie do `dlperf` Vast (kotwica A100).
+Rozstrzygnie `calib` na instancji (5-10 min, tok/s zmierzone). Koszt = (czas przebiegow + 1,0 h startu) x ($/h + dysk 120 GB) x **1,15 bufora**; dla budzetu 2 GB, 4 tokenizery x 3 ziarna.
 
-Start 1,5 h liczony po cenie instancji (pobranie ok. 3 GB, czyszczenie, tokenizacja 4 tokenizerow, kompilacja, ewaluacje). Cena = `dph_total` + 200 GB x `storage_cost` / 730 h.
-12 niezaleznych przebiegow = 1 przebieg na GPU, szeregowanie zachlanne: wiele GPU skraca czas zegarowy, nie zmienia kosztu. Pamiec: `run_all.sh` ustawia `--micro-bs`
-8 (do 36 GB), 16 (40-60 GB), 32 (80 GB), dla 128k o polowe mniej (logity 8 x 2048 x 65 536 w fp32 + bf16 to ok. 6 GB).
+| oferta (GPU x n, id, region) | $/h z dyskiem | niezaw. | siec down Mb/s | wall (h) M1 / M2 | koszt calosci M1 / M2 (z buforem 15%) | MFU x0,7 (M1) | +128k x3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **A100 PCIe x2, 48181982, Texas US** | 1,11 | 0,993 | 671 | 6,8 / 7,2 | **$8,7 / $9,2** | $11,8 | +$1,8 |
+| A100 PCIe x2, 54822827, Japonia (zapasowa) | 1,34 | 0,995 | 5 532 | 6,8 / 7,2 | $10,4 / $11,1 | $14,2 | +$2,2 |
+| A100 PCIe x1, 64403321, US | 0,56 | 0,982 | 526 | 12,5 / 12,8 | $8,1 / $8,3 | $11,2 | +$1,8 |
+| A100 PCIe x1, 49317262, Idaho US (40 GB) | 0,64 | 0,987 | 2 013 | 12,5 / 12,4 | $9,1 / $9,1 | $12,7 | +$2,1 |
+| L40S x2, 56268724, RPA | 1,59 | 0,996 | 2 243 | 6,0 / 6,2 | $11,0 / $11,3 | $14,9 | +$2,3 |
+| RTX 5090 x1, 45520223, Korea | 0,52 | 0,996 | 624 | 18,1 / 6,6 | $10,7 / $3,9 | $15,1 | +$2,5 |
 
-| GPU x n, oferta (id, kraj) | $/h z dyskiem | niezaw. | siec down Mb/s | wall (h) M1 / M2 | koszt calosci M1 / M2 | +128k (x3) |
-|---|---:|---:|---:|---:|---:|---:|
-| A100 PCIe x2, 48181982 US | 1,14 | 0,993 | 671 | 10,2 / 10,9 | **$11,6 / $12,4** | +$2,8 |
-| A100 SXM x4 / PCIe x4, 54822828 JP | 2,65 | 0,995 | 5 532 | 5,8 / 7,1 | **$15,5 / $18,9** | +$3,3 |
-| A100 PCIe x1, 49317262 US (40 GB) | 0,65 | 0,987 | 2 013 | 18,7 / 19,5 | $12,2 / $12,7 | +$3,2 |
-| L40S x2, 54298437 TW | 1,50 | 0,997 | 771 | 9,0 / 10,3 | $13,5 / $15,5 | +$3,2 |
-| H100 SXM x1, 34930664 CZ | 2,47 | 0,996 | 931 | 8,3 / 6,0 | $20,5 / $14,8 | +$4,8 |
-| RTX 4090 x4, 61820585 IT | 1,71 | 0,997 | 1 409 | 9,7 / 6,9 | $16,6 / $11,7 | +$4,0 |
-| RTX 5090 x2, 59989323 US | 1,02 | 0,989 | 949 | 14,4 / 8,0 | $14,6 / $8,2 | +$3,7 |
+Dane surowe odczytu (bez klucza): `artifacts/e005-launch/offers_20261207_1827.json` (inny format niz starszy plik, `estimate.py --offers` czyta tylko stary). Dla RTX 4090/5090 M1 i M2 rozjezdzaja sie ponad dwukrotnie (benchmark `dlperf` niewiarygodny), dlatego rekomendacja jest A100.
 
-(Pelna lista 33 ofert: `python -m model_ab.estimate --offers artifacts/e005-smoke/offers_20261207.json`; dopisek `--mfu-scale 0.7` daje wariant pesymistyczny.)
-
-**Odczyt:** koszt calosci mieści się w $8-21 w obu modelach niezaleznie od klasy GPU, roznia sie czas zegarowy i ryzyko. Dla H100 koszt jest wyzszy w M1,
-nizszy w M2 (niepewne), RTX 4090/5090 sa najtansze w M2 (niewiarygodny benchmark), a w M1 nie maja przewagi.
-
-**Rekomendacja (minimalizacja zalu miedzy modelami): A100, 2 lub 4 sztuki, jeden przebieg na GPU.** 2x A100 PCIe (48181982, US): $11,6-12,4 przy 10-11 h zegarowo
-(siec 671 Mb/s - najwolniejsze pobranie, niezawodnosc 0,993); 4x A100 (54822828, JP): $15,5-18,9 przy 6-7 h (siec 5,5 Gb/s). A100 nie jest "clearly worse" w zadnym modelu
-(najtanszy w M1, w M2 co najwyzej ok. $4 wiecej niz 5090), ma 40-80 GB (spokojny `--micro-bs`), jest najlepiej przetestowanym celem dla bf16 i `torch.compile`.
-Rozstrzygniecie: **pierwsze 5-10 minut na wynajetej instancji to `calib`**; jesli prognoza macierzy przekracza limit ($25), instancje niszczymy i bierzemy inna.
-**Konto Fabryki ma $32,94**: macierz ($12-19) + ramie 128k ($3-5) + pilot P0 ($2) to $17-26, zapas $7-16. Proponowany limit **$25 na E-005** (decyzja Dario).
-Ceny i dostepnosc odczytac ponownie bezposrednio przed startem.
+**Rekomendacja: oferta 48181982 (2x A100 PCIe 40 GB, Texas, 1,11 USD/h z dyskiem, niezawodnosc 0,993, CUDA max 13.5, sterownik 620.70, siec 671 Mb/s).** Dwa GPU: 7 h zegarowo (przebiegi niezalezne, jeden na GPU, szeregowanie
+seed-major), koszt calosci szacowany **ok. 9 USD (macierz) + ok. 1 USD (pilot LR) + ok. 2 USD (128k) = ok. 12 USD**, w wariancie pesymistycznym (MFU x0,7) ok. 16 USD. Przy limicie 30 USD zapas ok. 14 USD.
+Zapasowa: **54822827 (2x A100 PCIe, Japonia, 1,34 USD/h, siec 5,5 Gb/s)**: ok. 11 + 3 = 14 USD. Siec 671 Mb/s oznacza pobranie ok. 2 GB tekstu w minutach, nie godzinach, wiec nie jest waskim gardlem.
+Odrzucone: pojedyncze 5090/4090 (M1: >18 h, niepewna przepustowosc), H100 (najdrozsze za godzine, korzysc tylko w M2).
+Rozstrzygniecie: **pierwsze 5-10 minut to `calib`**; jesli prognoza macierzy (bench_speed) przekracza limit, instancje niszczymy i bierzemy inna.
 
 ## 9. Opcjonalnie 128k (ramie informacyjne)
 
@@ -240,36 +226,50 @@ Wiekszy slownik oznacza wieksza macierz embeddingow (tu 83,9 mln wobec 41,9 mln;
 parametrow** i nie twierdzimy parytetu: wyrownanie przez zmniejszenie d_model albo warstw zmieniloby tez cialo modelu i rozmylo
 izolacje czynnika "tokenizer". Raportujemy: BPB per domena, FLOPs na bajt (wyzsze niz 64k, sekcja 7), parametry razem i bez embeddingow.
 Odpowiedz na "czy 128k sie oplaca" daje reguła z `PROGI.md` (koszt na bajt), a E-005 dodaje tylko ramie jakosci przy
-niewyrownanym koszcie. Koszt ramienia: +$3-5. Decyzja Dario: czy wlaczyc.
+niewyrownanym koszcie. Koszt ramienia przy 2 GB: ok. +$2. **Domyslnie wlaczone jako ostatnie w kolejce** (tokenizer `ours-def128` = `def128_1g`, ten sam przepis 1 GB); straznik kosztu rezygnuje z niego pierwszy (plik `SKIP_EXTRA`).
 
-## 10. Harmonogram i etapy
+## 10. Harmonogram i etapy (kolejnosc: kazdy ukonczony etap daje wynik)
 
-1. **P0 (opcjonalny, ok. $2):** 1 tokenizer (nasz kandydat), 0,5 GB, LR {5e-4, 1e-3, 2e-3} - wybor LR zamrazany przed macierza.
-2. **Zamrozenie** tego pliku (hipotezy, kontrasty, regula, LR, budzet, zrodla) i commit z data.
-3. **Start pod:** `E005_PHASE=calib` (kilka minut, decyzja czy instancja jest warta kontynuacji), potem zbudowanie korpusu, kontrola rozlacznosci, tokenizacja, rownosc bajtow (`run_all.sh`, faza `data`).
-4. **Macierz:** 4 tokenizery x 3 ziarna (+ opcjonalnie 128k), 1 przebieg na GPU, wznawialne (`ckpt.pt` co 500 krokow, znacznik `DONE`).
-5. **Analiza** (`analyze.py`), paczka wynikow, odbior, zniszczenie instancji.
-Plik z tokenizerem naszego kandydata: **placeholder** `tokenizers/ours-def64.json` = `artifacts/e004/tok/def64/tokenizer.json`,
-do podmiany na kandydata wybranego regula E-004 (po recyklingu, jesli przyjety). Nazwy tokenizerow w `analyze.py`:
-`ours-def64`, `ania-tok64k`, `slayer-v8`, `ours-nosuper64`, `ours-def128`.
+1. **Zamrozenie** tego pliku (hipotezy, kontrasty, regula, regula doboru LR, budzet, zrodla, mieszanka) i commit z data.
+2. **`calib`** (5-10 min, `start_remote.sh ... calib`): CUDA, bf16, `torch.compile`, pamiec, tok/s dla 64k i 128k (`calib64.json`, `calib128.json`) i prognoza macierzy. Decyzja koordynatora: kontynuowac czy zniszczyc instancje.
+3. **`data`**: kontrola rozlacznosci (`disjoint.py`, 0 naruszen sprawdzone lokalnie z paczka), budowa korpusu 2 GB (kod pierwszy), tokenizacja 5 tokenizerow, rownosc bajtow.
+4. **Pilot LR** (ok. $1): 2 tokenizery (nasz `ours-def64` i Ania) x LR {5e-4, 1e-3, 2e-3}, ziarno 0, 1/4 shardow (ok. 0,5 GB), bez tego w macierzy. Regula doboru w sekcji 3; `E005_PILOT=0` = stale 1e-3.
+5. **Macierz seed-major**: ziarno 1 dla 4 tokenizerow, potem ziarno 2, potem ziarno 3 (po ziarnie 1 jest juz pelny wynik sparowany dla kazdego kontrastu), na koncu **128k x 3 ziarna** (jesli straznik nie zrezygnuje). Wznawialne (`ckpt.pt` co 500 krokow, `DONE`).
+6. **Analiza** (`analyze.py`), paczka wynikow, odbior (pull po `RESULTS_ACK` albo push), zniszczenie instancji (decyzja koordynatora; samozniszczenie domyslnie WYLACZONE).
+Tokenizery: `ours-def64` w paczce = **przepis `data1g64`** (domyslny przepis na 1 GB danych, przyjety regula E-004; nazwa `def64` zostaje w `analyze.py` dla zgodnosci), `ania-tok64k`, `slayer-v8`, `ours-nosuper64`
+(**uwaga: wytrenowany na 300 MB, kandydat na 1 GB, patrz ryzyka**), `ours-def128` = `def128_1g`. Paczka: `model_ab/pack_launch.sh` -> `artifacts/e005-launch/` (sha256 w `SHA256SUMS`). Jesli E-006 zmieni kandydata, podmien plik `ours-def64.json` i powtorz pack.
 
 ## 11. Samozniszczenie instancji (mechanizm, bez klucza w plikach)
 
-Zrodlo: dokumentacja Vast (`docs.vast.ai/guides/instances/docker-environment`): w kontenerze istnieja `CONTAINER_ID` i
-`CONTAINER_API_KEY` (klucz instancyjny), polecenie `vastai destroy instance $CONTAINER_ID`; w sesjach SSH zmienne moga wymagac
-eksportu do `/etc/environment`. `run_all.sh` (faza `deliver`):
-- po spakowaniu wynikow (`e005-wyniki.tgz` bez wag) liczy sha256;
-- **push:** `E005_DEST=user@host:/katalog` -> `scp` + weryfikacja sha256 po stronie odbiorcy (pod musi miec dostep SSH do hosta, np. do serwera Dario, nie do Maca za NAT);
-- **pull:** bez `E005_DEST` czeka do `E005_ACK_TIMEOUT_MIN` (120) na plik `$E005_ROOT/RESULTS_ACK`, ktory Dario tworzy PO pobraniu i sprawdzeniu sha256;
-- `E005_SELF_DESTRUCT=1` + potwierdzony odbior -> `vastai destroy instance`; brak potwierdzenia -> tylko `stop` (dane zostaja, ale **stop nadal nalicza oplate za dysk**), nigdy destroy bez odbioru;
-- **preflight na starcie** (przy `E005_SELF_DESTRUCT=1`): sprawdza `CONTAINER_ID` i `CONTAINER_API_KEY` (w razie braku czyta je z `/proc/1/environ`), instaluje `vastai` (jest w `pod_requirements.txt`) i wykonuje odczytowe `vastai show instance`; blad = przerwanie PRZED platna praca, nie po macierzy;
-- oczekiwanie na `RESULTS_ACK` jest **platne**: domyslne 120 min kosztuje ok. $2,3 (2x A100) do $5,3 (4x A100); skroc `E005_ACK_TIMEOUT_MIN` albo uzyj push;
-- w kodzie i dokumentach nie ma zadnego klucza API.
-**Otwarte:** dokad idzie paczka (serwer Dario / HF dataset / pull z Maca), i czy samozniszczenie ma byc wlaczone.
+Zrodlo: dokumentacja Vast (`docs.vast.ai/guides/instances/docker-environment`): w kontenerze istnieja `CONTAINER_ID` i `CONTAINER_API_KEY` (klucz instancyjny), `vastai destroy instance $CONTAINER_ID`.
+`run_all.sh` (faza `deliver`): po spakowaniu wynikow (`e005-wyniki.tgz` bez wag) liczy sha256; **push** (`E005_DEST`) albo **pull** (czeka do `E005_ACK_TIMEOUT_MIN`=120 na `RESULTS_ACK`);
+`E005_SELF_DESTRUCT=1` + potwierdzony odbior = `vastai destroy`, brak potwierdzenia = tylko `stop` (nadal nalicza za dysk), nigdy destroy bez odbioru; preflight przy `SELF_DESTRUCT=1`;
+oczekiwanie na ACK jest platne (120 min = ok. 2,3 USD przy 2x A100). **Domyslnie WYLACZONE** (`start_remote.sh` ustawia `E005_SELF_DESTRUCT=0`); decyzje o zniszczeniu podejmuje koordynator po odbiorze.
 
-## 12. Etykieta instancji
+## 12. Etykieta instancji, komenda startu, sekwencja (NIE uruchamiac bez decyzji Dario)
 
-`Dario | s-4b9d487a | tokenizer E-005 male modele | 2026-12-10` (data startu **do potwierdzenia**; przy innej dacie zmien ostatni czlon).
+Etykieta: `Dario | s-4b9d487a | tokenizer E-005 male modele | 2026-12-07` (data startu do potwierdzenia; przy innej zmien ostatni czlon).
+Klucz SSH poda: konto Fabryki ma zarejestrowany `vast-pod-fabryka` (id 1996940, ssh-ed25519, koncowka `...rSyV39vf6DAL`, odcisk `SHA256:P+gu/wBd+EbMp7SIhWr3BMzNvIEhtPmkA+9pk1jVexQ`), zgodny z `~/.config/vast_pod_fabryka.pub`; Vast dodaje klucze konta do nowych instancji.
+
+```bash
+# 0. przed startem: ponowny odczyt cen/oferty i salda; sprawdz, czy oferta 48181982 jest nadal dostepna; policz $/h = dph_total + 80*storage_cost/730
+KEY=$(cat ~/.config/vast_ai_fabryka.key)
+vastai show user --api-key "$KEY" --raw | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['credit'])"
+vastai show instances --api-key "$KEY"    # cudze instancje na koncie pala ten sam kredyt!
+# 1. utworzenie (koszt zaczyna sie tu)
+vastai create instance 48181982 --api-key "$KEY" --image pytorch/pytorch:2.8.0-cuda12.8-cudnn9-devel --disk 80 --ssh --direct --cancel-unavail \
+  --label "Dario | s-4b9d487a | tokenizer E-005 male modele | 2026-12-07" \
+  --onstart-cmd 'apt-get update -qq && apt-get install -y -qq tmux rsync; mkdir -p /workspace/e005; touch /workspace/e005/ONSTART_DONE'
+# 2. po ~2 min (status running; ID z wyniku): paczka + calib
+model_ab/pack_launch.sh                      # jesli kod sie zmienil po ostatnim pakowaniu
+model_ab/start_remote.sh <ID> <USD_PER_H> calib
+model_ab/peek.sh <ID>                         # wynik calib64.json w logu / status.json: tok/s, MFU, pamiec, prognoza godzin
+# 3. decyzja koordynatora, potem pelny przebieg (dane -> pilot -> macierz) i straznik na Macu:
+model_ab/start_remote.sh <ID> <USD_PER_H> all
+model_ab/watch.sh <ID> 30 <USD_PER_H>        # w osobnej konsoli; konczy sie kodem != 0 przy kazdym z warunkow
+```
+`start_remote.sh` ustawia: `E005_USD_PER_H`, `E005_USD_LIMIT=30`, `E005_START_EPOCH` (z `start_date` instancji), `E005_BUDGET_GB=2`, `E005_SELF_DESTRUCT=0`, `E005_EXTRA_TOKENIZERS=ours-def128`, tmux `e005`.
+Obraz `pytorch/pytorch:2.8.0-cuda12.8-cudnn9-devel` (tag istnieje, sprawdzony 18:3x; `devel`, bo `torch.compile` potrzebuje kompilatora C).
 
 ## 13. Wyniki smoke (lokalny Mac, MPS; to NIE sa wyniki E-005)
 
@@ -281,3 +281,36 @@ ta sama lista shardow i sha256 dla tego samego ziarna (`analyze.py`: "Rownosc ba
 Czulosc kontekstu w bajtach (`eval_bytes_ctx`, 1100 B): BPB prawie bez zmian, kolejnosc ta sama. Wznowienie z `ckpt.pt` po przerwaniu dziala.
 Przepustowosc modelu docelowego (103M) na MPS: ok. 4 000 tok/s w fp32. Testy: `uv run --with torch pytest tests/test_model_ab.py` (14 przechodzi;
 bez torcha 11 przechodzi, 3 pomijane). **Nie sprawdzono na CUDA:** `torch.compile`, bf16, `fused` AdamW i dobor `--micro-bs`.
+
+## 14. Obserwowalnosc, straznicy i ryzyka
+
+**Na podzie** (wszystko w `tmux` sesji `e005`, wejscie: `ssh ... -t 'tmux attach -t e005'`, wyjscie Ctrl-b d): logi `/workspace/e005/logs/*.log` (`run_all.log`, `train-<tok>-s<ziarno>.log`, `pilot-*`, `calib.log`, `status.log`),
+`/workspace/e005/status.json` co 60 s (demon `model_ab/status.py`): faza, aktywne przebiegi (tokenizer/ziarno, krok/kroki, tok/s, strata, szac. BPB treningu, ostatnia ewaluacja), ETA, GPU z `nvidia-smi` (util, pamiec, temp, moc),
+czas od startu, szacowany koszt i projekcja calosci, stan straznika, ostatni blad z logow. `phase.json`: calib, calib_done, data, pilot, train, pack, done | failed, stopped.
+**Straznik kosztu na podzie (`status.py`)**: po kalibracji liczy projekcje = (czas od startu + pozostala praca / zmierzone tok/s) x $/h. Projekcja > 97% limitu: najpierw plik `SKIP_EXTRA` (bez 128k), potem `STOP`;
+wydatek >= 95% limitu: `STOP` bez wzgledu na projekcje. `STOP`: `train.py` zapisuje `ckpt.pt` i konczy (kod 3), `run_all.sh` nie startuje nowych przebiegow, faza `stopped`; instancji nie niszczy. Wznowienie: `rm /workspace/e005/STOP` (start_remote robi to sam) i `all`.
+Przed kalibracja straznik nie ma projekcji (tylko limit wydatku); `run_all.sh` odmawia pracy bez `E005_USD_PER_H`.
+**Na Macu**: `model_ab/peek.sh <ID> [linie]` (jedna linia: status.json + ostatnie linie najnowszego logu + nvidia-smi + tmux; klucze z `~/.config`, niczego nie wypisuje); `model_ab/watch.sh <ID> <limit> <$/h>` (co 15 min pod `caffeinate -i`,
+log `artifacts/e005-run/watch.log`). Kody wyjscia watch (wszystkie != 0): 10 faza done, 2 instancja zniknela/nie dziala, 3 blad SSH 2x z rzedu, 4 bezczynnosc GPU (< 10% w 2 odczytach, fazy calib/pilot/train),
+5 status.json albo krok treningu stoi > 20 min, 6 koszt > 90% limitu (z `start_date` instancji), 7 faza failed/stopped lub guard STOP, 8 faza data > 90 min. Logika (`watch.decide`) i straznik (`status.snapshot`) przetestowane na atrapach (`tests/test_model_ab.py`, bez sieci); STOP w `train.py` sprawdzony na CPU.
+
+**Ryzyka (nie zmierzone / nie przetestowane):**
+1. **Kredyt dzielony z cudzymi instancjami.** Na koncie Fabryki dzialaja 2 instancje nie z E-005 (8x RTX 4090 `tokab-30m` 3,04 USD/h, 5090 0,67 USD/h = 3,7 USD/h lacznie); kredyt 29,79 USD spada szybciej niz wskazuje nasz licznik, a straznik liczy tylko nasz koszt. Przed startem ustalic z koordynatorem, czy te instancje maja dzialac.
+2. **Pula kodu** (sekcja 4): 2 GB moze sie nie zmiescic; wynik poznamy w pierwszych minutach fazy `data`. Plan awaryjny: koordynator obniza udzial kodu (zmiana mieszanki = zmiana prerejestracji, wymaga nowego zamrozenia) albo `allow_shortfall`.
+3. **CUDA nieprzetestowane**: `torch.compile`, bf16, fused AdamW, `--micro-bs` (8/16/32; 128k o polowe) i pamiec 40 GB przy 64k/128k logitach; sprawdza `calib`. Pierwsza kompilacja moze trwac kilka minut na kazdy przebieg.
+4. **Mala kontrola K3**: `ours-nosuper64` powstal na 300 MB danych tokenizera, kandydat (`data1g64`) na 1 GB. Roznica K3 miesza efekt superwordow z efektem ilosci danych tokenizera (E-004 mierzyl data1g tylko +0,38% B/tok, wiec skala mala, ale to kontrast glowny). Rekomendacja: dotrenowac `nosuper64` na 1 GB lokalnie (ok. minuty, `artifacts/e004/variants.sh`) i podmienic plik w paczce; nie zrobilem tego (poza zakresem plikow).
+5. Bramka E-004 (b): `nosuper64` ma 2 tokeny nieosiagalne (` I'`, ` you'`), czyli jest wadliwym wariantem kontrolnym; to cecha ablacji, nie blad, ale warto to wpisac przy interpretacji K3.
+6. Pilot LR strojony na dwoch tokenizerach, nie na wszystkich; maly bias na korzysc ich i naszego; zrodlo szumu przy kontrastach rzedu 0,5%.
+7. Paczka (kod) musi byc spakowana PO ostatniej zmianie `model_ab/`; tokenizery i manifesty w `SHA256SUMS`.
+8. Oferta moze zniknac miedzy odczytem a startem (poprzedni odczyt: oferta 4x A100 znikla po minutach); `--cancel-unavail` w komendzie startu.
+
+## 15. Zmiany wzgledem szkicu
+
+- Budzet **3 GB -> 2 GB** (pula kodu, koszt); `data_spec.json: budget_bytes = 2 000 000 000`.
+- Nasz tokenizer: placeholder `def64` -> **przepis `data1g64`** (regula E-004); dodane ramie `ours-def128` = `def128_1g`.
+- Limit kosztu **25 -> 30 USD** (decyzja Dario); wybor oferty odswiezony (18:27), rekomendacja 2x A100 PCIe Texas, koszt calosci ok. 12 USD zamiast 12-19.
+- **Pilot LR** jest teraz fazą maszynową z reguła doboru (2 tokenizery x 3 LR, ziarno 0) zamiast "opcjonalnego P0 na 1 tokenizerze".
+- **Kolejnosc seed-major** (ziarno 1 dla wszystkich tokenizerow, potem 2, 3, na koncu 128k) zamiast tokenizer-major; faza `calib` na poczatku (64k i 128k, wyniki do JSON).
+- Dodane: `status.py` (status.json + straznik kosztu z `SKIP_EXTRA`/`STOP`), obsluga `STOP` w `train.py`, `peek.sh`, `watch.sh`/`watch.py`, `pack_launch.sh`, `start_remote.sh`, testy atrap.
+- Samozniszczenie: bez zmian w mechanizmie, domyslnie wylaczone.
+- Wstrzymanie: start GPU wstrzymany decyzja Dario; ceny z sekcji 8 do ponownego sprawdzenia.

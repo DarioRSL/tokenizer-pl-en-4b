@@ -22,9 +22,10 @@ def main() -> None:
     ap.add_argument("--vocab", type=int, default=65536)
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--peak-tflops", type=float, default=0.0, help="szczyt bf16 danego GPU do obliczenia MFU (opcjonalnie)")
-    ap.add_argument("--budget-gb", type=float, default=3.0)
+    ap.add_argument("--budget-gb", type=float, default=2.0)
     ap.add_argument("--n-gpu", type=int, default=1, help="ile GPU bedzie pracowac rownolegle (przebiegi niezalezne)")
     ap.add_argument("--no-compile", action="store_true")
+    ap.add_argument("--json", default="", help="zapisz wynik (tok/s, pamiec, prognoza) do pliku JSON")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     cfg = Config(vocab=a.vocab)
@@ -59,6 +60,12 @@ def main() -> None:
     print(f"urzadzenie={dev} micro_bs={a.micro_bs} tok/s={tok_s:,.0f} MFU={mfu:.3f} pamiec_szczyt={mem:.1f} GiB")
     total_flops = sum(run_flops(shape, a.budget_gb * 1e9, BPT[n]) for n in ("ours-def64", "ania-tok64k", "slayer-v8", "ours-nosuper64")) * 3
     hours = total_flops / fl_tok / tok_s / 3600.0 / a.n_gpu
+    if a.json:
+        import json
+        from pathlib import Path
+        Path(a.json).write_text(json.dumps({"device": dev, "vocab": a.vocab, "micro_bs": a.micro_bs, "tok_s_per_gpu": tok_s, "mfu": mfu,
+                                            "mem_gib": mem, "n_gpu": a.n_gpu, "bf16": dev == "cuda", "compiled": dev == "cuda" and not a.no_compile,
+                                            "torch": torch.__version__, "forecast_hours": hours}))
     print(f"prognoza macierzy 4 x 3 ({a.budget_gb} GB) przy tej przepustowosci: {hours:.1f} h zegarowo na {a.n_gpu} GPU (bez startu)")
 
 

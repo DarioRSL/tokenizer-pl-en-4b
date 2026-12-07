@@ -70,7 +70,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offers", help="JSON z ofertami vast (odczyt, bez klucza) -> tabela kosztu calosci")
     ap.add_argument("--mfu-scale", type=float, default=1.0, help="mnoznik MFU (0.7 = wariant pesymistyczny)")
-    ap.add_argument("--budget-gb", type=float, default=3.0)
+    ap.add_argument("--budget-gb", type=float, default=2.0)
     ap.add_argument("--seeds", type=int, default=3)
     a = ap.parse_args()
     budget = a.budget_gb * 1e9

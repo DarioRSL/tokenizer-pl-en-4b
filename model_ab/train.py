@@ -150,7 +150,14 @@ def main() -> None:
                     "dropped_tail_tokens": dropped_tail, "shards": len(order)}})
     t0 = time.time(); t_last = t0; step_last = step0
     model.train()
+    stop_file = os.environ.get("E005_STOP_FILE", "")
     for step in range(step0, steps):
+        if stop_file and step % 5 == 0 and os.path.exists(stop_file):  # straznik kosztu/koordynator: zapisz stan i wyjdz
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step}, ck.with_suffix(".tmp"))
+            os.replace(ck.with_suffix(".tmp"), ck)
+            emit({"stopped": {"step": step, "reason": "STOP file"}})
+            print(f"STOP: zapisano ckpt na kroku {step}")
+            raise SystemExit(3)
         progress = step / steps
         lr = lr_at(progress, a.lr, a.warmup_frac, a.final_lr_frac)
         for g in opt.param_groups:
