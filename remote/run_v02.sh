@@ -8,13 +8,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export GRID="${GRID:-remote/grid_r1.json}"
 export TOKENIZERS_PARALLELISM=true
+# generator syntetycznych notacji liczy znaczniki czasu w strefie lokalnej; dev w manifescie zbudowano w Europe/Warsaw
+export TZ="${TZ:-Europe/Warsaw}"
+[ -e "/usr/share/zoneinfo/$TZ" ] || { echo "brak /usr/share/zoneinfo/$TZ: apt-get install -y tzdata"; exit 1; }
 mkdir -p results
 
 phase() { echo "[$(date +%T)] $*"; }
 
 # 1. srodowisko Pythona (venv z przypietymi wersjami; Python >= 3.11, zalecany 3.12)
 if [ "${SKIP_PIP:-0}" != "1" ]; then
-  PYBIN="${PYTHON_BIN:-python3}"
+  PYBIN="${PYTHON_BIN:-$(command -v python3.12 || echo python3)}"
   "$PYBIN" - <<'PYCHK'
 import sys
 if sys.version_info < (3, 11):
