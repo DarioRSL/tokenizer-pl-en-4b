@@ -106,3 +106,12 @@ Zapisana, gdy E-004 juz trenowal, ale zanim zobaczylismy jakikolwiek wynik.
    slownika, zbior koncowy rozlaczny z manifestami danych wszystkich porownywanych kandydatow, profil
    `publiczne-rowne`, przedzial 95% roznicy w calosci powyzej zera, wszystkie bramki zaliczone.
    Remis statystyczny nazywamy remisem.
+
+## 9. Poprawka (2026-12-07 wieczorem, przed treningiem tej osi)
+
+**Nowa os: udzial danych agentowych 15% zamiast 7%** (kosztem EN i kodu proporcjonalnie), przy 64k i
+128k, na przepisie wybranym w E-004. Powod: w tekscie, ktory czyta agent, definicje narzedzi i wyniki
+narzedzi to wieksza czesc niz zwykly tekst, a w naszym tescie dymnym (2,9% agenta) znacznik `<tool_call>`
+zostaje rozbity na 4 tokeny, podczas gdy tokenizer z 11% agenta ma go jako jeden zwykly token (nie
+specjalny, wiec bez ryzyka wstrzykniecia). Ocena: regula z sekcji 4 na zbiorze rozwojowym, a domena agent
+raportowana osobno; przy tej osi strata na PL lub kodzie jest kosztem do decyzji czlowieka, nie bramka.
