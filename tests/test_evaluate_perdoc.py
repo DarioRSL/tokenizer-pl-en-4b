@@ -53,3 +53,21 @@ def test_per_doc_csv_do_weighted(tmp_path, corpus_file):
     out_json = tmp_path / "w.json"
     assert w.main(["--wyniki", str(wyj), "--wagi", str(wagi), "--baza", "maly",
                    "--prob", "50", "--bootstrap", "20", "--json", str(out_json)]) == 0
+
+
+def test_measure_file_nie_liczy_tokenow_specjalnych_z_post_processora(tmp_path, corpus_file):
+    """BOS dodawany przez post_processor (Gemma, Bielik, Llama) nie moze zawyzac liczby tokenow."""
+    from tokenizers.processors import TemplateProcessing
+
+    sciezka = _trenuj(tmp_path, corpus_file, "bos", 300)
+    tok = Tokenizer.from_file(str(sciezka))
+    bos_id = tok.token_to_id("<|endoftext|>") if tok.token_to_id("<|endoftext|>") is not None else 0
+    bos = tok.id_to_token(bos_id)
+    tok.post_processor = TemplateProcessing(single=f"{bos} $A", special_tokens=[(bos, bos_id)])
+    teksty = ["zażółć gęślą jaźń", "the model token"]
+    bez = sum(len(e.ids) for e in tok.encode_batch(teksty, add_special_tokens=False))
+    z = sum(len(e.ids) for e in tok.encode_batch(teksty))
+    assert z == bez + len(teksty)  # post_processor naprawde dodaje BOS
+    wynik, _ = evaluate.measure_file(tok, teksty)
+    assert wynik["tokens_nfc"] == bez
+    assert wynik["reversible_all"]

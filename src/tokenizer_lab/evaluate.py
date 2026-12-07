@@ -140,9 +140,11 @@ def measure_file(tok: Tokenizer, lines: list[str]) -> tuple[dict, set[int]]:
     """Metryki dla jednego zestawu testowego. Zwraca (wynik, uzyte id tokenow)."""
     nfc = [unicodedata.normalize("NFC", s) for s in lines]
     nfd = [unicodedata.normalize("NFD", s) for s in lines]
-    enc_nfc = tok.encode_batch(nfc)
-    enc_nfd = tok.encode_batch(nfd)
-    enc_raw = tok.encode_batch(lines)
+    # Bez tokenow specjalnych dodawanych przez post_processor (BOS Gemmy, Bielika, Llamy):
+    # liczymy tylko tokeny tekstu, tak samo jak write_per_doc_csv.
+    enc_nfc = tok.encode_batch(nfc, add_special_tokens=False)
+    enc_nfd = tok.encode_batch(nfd, add_special_tokens=False)
+    enc_raw = tok.encode_batch(lines, add_special_tokens=False)
 
     n_bytes = sum(len(s.encode("utf-8")) for s in nfc)
     n_tok_nfc = sum(len(e.ids) for e in enc_nfc)

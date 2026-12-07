@@ -237,7 +237,7 @@ def test_ostrzezenia_grup_nieznane_zerowe_i_puste():
 
 
 def test_publiczne_zestawy_wag_grupy_i_udzialy():
-    for nazwa, kod in (("publiczne-rowne", 0.25), ("publiczne-kod-mocny", 40 / 90), ("publiczne-pl-mocny", 0.2)):
+    for nazwa, kod in (("publiczne-rowne", 0.25), ("publiczne-kod-mocny", 40 / 90), ("publiczne-pl-mocny", 0.2), ("ania-vocab-cost", 18 / 90)):
         d = w.wczytaj_wagi(ROOT / "configs" / "wagi" / f"{nazwa}.json")
         assert w.ostrzezenia_grup(d["wagi"], d["grupy"]) == []
         assert sum(d["wagi"][x] for x in d["grupy"]["kod"]) / sum(d["wagi"].values()) == pytest.approx(kod)
