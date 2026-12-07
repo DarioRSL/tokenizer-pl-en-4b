@@ -155,6 +155,8 @@ class Orchestrator:
                 if v["nest_from"] not in by and not (RESULTS / v["nest_from"] / "tok" / "tokenizer.json").is_file():
                     raise SystemExit(f"{v['name']}: nest_from={v['nest_from']} nie ma w siatce ani w {RESULTS}")
                 if v["nest_from"] in by:
+                    if by[v["nest_from"]].get("strict_ws"):
+                        v["strict_ws"] = True  # superbpe dziedziczy to samo z config.json rodzica
                     v["mix"] = by[v["nest_from"]]["mix"]
                     v["data"] = by[v["nest_from"]].get("data")
                 else:  # rodzic z wczesniejszej rundy: mieszanka z jego mix.json (a nie z base_mix tej siatki)
@@ -379,7 +381,8 @@ class Orchestrator:
                 if not (indir / "_mix.json").is_file():
                     self.run(self.mod("fetch_eval7", "mix", "--name", name, "--mix", ",".join(f"{k}={x}" for k, x in v["mix"].items()),
                                       "--mb", str(self.mb), "--k0-dir", raw / f"train-2-{self.mb}-agent",
-                                      "--pool-dir", raw / "v02pool", "--out", indir), logs / "mix.log")
+                                      "--pool-dir", raw / "v02pool", "--out", indir,
+                                      *(["--sample-seed", str(v["sample_seed"])] if v.get("sample_seed") else [])), logs / "mix.log")
                 shutil.copy(indir / "_mix.json", d / "mix.json")
                 mj = read_json(indir / "_mix.json")
                 if mj.get("share_deviation_over_0_5pp") or mj.get("group_shortfall_bytes"):
@@ -396,6 +399,8 @@ class Orchestrator:
                          "--pretokenizer", v["pretokenizer"], "--max-token-bytes", str(v["max_token_bytes"])]
             if v.get("max_super_parts"):
                 args += ["--max-super-parts", str(v["max_super_parts"])]
+            if v.get("strict_ws"):
+                args += ["--strict-ws"]
             if DRY:
                 args += ["--allow-short"]
             self.run(self.mod("superbpe", *args), logs / "train.log", name=name)
@@ -412,6 +417,8 @@ class Orchestrator:
             bargs = [tok_dir / "tokenizer.json", "--json-out", d / "bgates.json"]
             if v.get("max_super_parts"):
                 bargs += ["--max-parts", str(v["max_super_parts"])]
+            if v.get("strict_ws"):
+                bargs += ["--strict"]
             self.run(self.mod("bgates", *bargs), logs / "bgates.log", check=False)
             self.set(name, stage="pomiar 7 osi")
             self.measure(name, tok_dir / "tokenizer.json", d / "pd.csv", logs / "measure.log")

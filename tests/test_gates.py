@@ -117,3 +117,37 @@ def test_pretokenizer_bez_pojedynczego_splitu(good, tmp_path):
 
     code, res = run(edit(good, tmp_path, swap), tmp_path)
     assert res["f_pretokenizer"]["single_split_regex"] is False
+
+
+def _apostrophe_tokenizer(extra_vocab: dict[str, int] | None = None) -> Tokenizer:
+    """Maly BPE: regex trzyma `I'm` w jednym kawalku (jak o200k), wiec token `I'` nie powstaje z wlasnych bajtow."""
+    from tokenizers import Regex, models, pre_tokenizers
+
+    b2u = gates.bytes_to_unicode()
+    vocab = {b2u[b]: b for b in range(256)}
+    vocab.update({"I'": 256, "I'm": 257})
+    vocab.update(extra_vocab or {})
+    tok = Tokenizer(models.BPE(vocab=vocab, merges=[("I", "'"), ("I'", "m")]))
+    tok.pre_tokenizer = pre_tokenizers.Sequence([
+        pre_tokenizers.Split(Regex(r"[A-Za-z]+(?i:'m)?|[^A-Za-z]"), "isolated"),
+        pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False),
+    ])
+    return tok
+
+
+def test_token_osiagalny_tylko_w_kontekscie_nie_jest_porazka_bramki_b():
+    tok = _apostrophe_tokenizer()
+    assert tok.encode("I'", add_special_tokens=False).ids != [256]  # z wlasnych bajtow nie powstaje
+    assert 256 in tok.encode("I'M", add_special_tokens=False).ids  # ale powstaje w kontekscie
+    b = gates.gate_unreachable(tok)
+    assert b["unreachable_own_bytes"] == 1 and b["context_only"] == 1
+    assert b["context_only_examples"][0]["text"] == "I'" and b["context_only_examples"][0]["context"] == "I'M"
+    assert b["unreachable_text"] == 0 and b["pass"]
+
+
+def test_token_naprawde_martwy_nadal_odpada_w_bramce_b():
+    tok = _apostrophe_tokenizer({"zq": 258})  # bez scalenia: nie powstaje w zadnym kontekscie
+    b = gates.gate_unreachable(tok)
+    assert b["unreachable_own_bytes"] == 2 and b["context_only"] == 1
+    assert b["unreachable_text"] == 1 and not b["pass"]
+    assert b["examples"][0]["text"] == "zq"

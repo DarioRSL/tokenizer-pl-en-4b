@@ -720,6 +720,44 @@ def cut_prefix(src: Path, dst: Path, nbytes: int) -> int:
     return written
 
 
+def cut_window(src: Path, dst: Path, nbytes: int, seed: int, key: str) -> int:
+    """Jak `cut_prefix`, ale okno zaczyna sie od linii wylosowanej ziarnem (z zawinieciem na poczatek pliku).
+    Ten sam rozmiar i te same udzialy, inne dokumenty; deterministyczne dla (seed, key)."""
+    size = src.stat().st_size
+    if nbytes >= size:
+        return cut_prefix(src, dst, nbytes)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    off = random.Random(f"{seed}:{key}").randrange(size)
+    written = 0
+    with src.open("rb") as r, dst.open("wb") as w:
+        r.seek(off)
+        if off > 0:
+            r.readline()  # dojdz do granicy linii (nie zaczynamy w polowie dokumentu)
+        start = r.tell()
+        if start >= size:
+            r.seek(0)
+            start = 0
+        while written < nbytes:
+            chunk = r.read(min(8 << 20, nbytes - written))
+            if not chunk:
+                if start == 0:
+                    break
+                r.seek(0)
+                limit = min(nbytes - written, start)  # zawiniecie: nie wychodz poza punkt startu
+                chunk = r.read(limit)
+                if not chunk:
+                    break
+                w.write(chunk)
+                written += len(chunk)
+                break
+            w.write(chunk)
+            written += len(chunk)
+        tail = r.readline()
+        w.write(tail)
+        written += len(tail)
+    return written
+
+
 def avail_bytes(k0_dir: Path, pool_dir: Path) -> dict[str, int]:
     out = {}
     for g in OLD_GROUPS.values():
@@ -732,7 +770,8 @@ def avail_bytes(k0_dir: Path, pool_dir: Path) -> dict[str, int]:
     return out
 
 
-def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir: Path, out_dir: Path) -> dict:
+def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir: Path, out_dir: Path,
+            sample_seed: int | None = None) -> dict:
     avail = avail_bytes(k0_dir, pool_dir)
     shares = full_shares(mix)
     plan = plan_mix(shares, mb, avail)
@@ -745,14 +784,17 @@ def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir:
         if p["quota"] <= 0:
             continue
         src = (k0_dir if n in {x for g in OLD_GROUPS.values() for x in g} else pool_dir) / f"{n}.txt"
-        got = cut_prefix(src, out_dir / f"{n}.txt", p["quota"])
+        if sample_seed:  # None albo 0 = dotychczasowy deterministyczny prefiks (bit w bit jak dotad)
+            got = cut_window(src, out_dir / f"{n}.txt", p["quota"], sample_seed, n)
+        else:
+            got = cut_prefix(src, out_dir / f"{n}.txt", p["quota"])
         files[n] = {**p, "bytes": got, "sha256": sha256_file(out_dir / f"{n}.txt")}
     total = sum(f["bytes"] for f in files.values())
     by_group: dict[str, int] = collections.Counter()
     for f in files.values():
         by_group[f["group"]] += f["bytes"]
     info = {"name": name, "mix_new_groups_pct": mix, "shares_pct": {g: round(v, 3) for g, v in shares.items()},
-            "mb_target": mb, "bytes_total": total,
+            "mb_target": mb, "bytes_total": total, **({"sample_seed": sample_seed} if sample_seed else {}),
             "share_pct_actual": {g: round(100 * b / total, 2) for g, b in by_group.items()},
             "group_shortfall_bytes": {g: v for g, v in group_short.items() if v > 0}, "files": files}
     dev = {g: round(by_group.get(g, 0) * 100 / total - shares[g], 2) for g in shares if shares[g] > 0}
@@ -953,6 +995,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--k0-dir", type=Path, required=True)
     s.add_argument("--pool-dir", type=Path, default=Path("data/raw/v02pool"))
     s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--sample-seed", type=int, default=None,
+                   help="ziarno okna probkowania (replikat poziomu szumu): inne dokumenty, te same udzialy; domyslnie prefiks jak dotad")
     s = sub.add_parser("check")
     s.add_argument("--max-shared-frac", type=float, default=0.01, help="dopuszczalny udzial dlugich linii dev obecnych w treningu (wspolne dokumenty zawsze = blad)")
     s.add_argument("--dev-dir", type=Path, nargs="+", default=[Path("data/raw/dev7"), Path("data/raw/test")])
@@ -981,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
         print("potrzebne pule (B):", json.dumps(needs))
         run_pools(a.pool_dir, needs, [a.dev_dir, a.test_dir], a.only, regrid=lambda av: grid_needs(grid, a.mb, av))
     elif a.cmd == "mix":
-        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out)
+        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out, a.sample_seed)
         print(json.dumps({k: info[k] for k in ("name", "bytes_total", "share_pct_actual", "share_deviation_over_0_5pp")}))
     elif a.cmd == "check":
         res = run_check(a.dev_dir, a.train_dir, max_shared_frac=a.max_shared_frac)

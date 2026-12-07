@@ -34,6 +34,14 @@ NON_WS = re.compile(r"\S")
 # ROSTRE (litera zasady zespolu): jakakolwiek nowa linia + biale znaki, bez wyjatku dla pustych linii i tokenow z samych bialych znakow
 NEWLINE_INDENT_STRICT = re.compile(r"[\r\n][ \t\v\f]+")
 
+
+
+def strict_ws_violation(text: str) -> bool:
+    """Prawda, gdy tekst superwordu lamie litere zasady zespolu (ten sam test co liczniki ROSTRE w `check`):
+    nowa linia, nowa linia + biale znaki (wciecie) albo ciag 2+ spacji."""
+    return bool(re.search(r"[\r\n]", text) or NEWLINE_INDENT_STRICT.search(text) or TWO_SPACES.search(text))
+
+
 ROUNDTRIP_SAMPLES = [
     "end.\nNext line", "a,\n\n  b", "def f(x):\n    return x\n", "x = 1;\r\n\ty = 2;\r\n", "\n\n\n", "  \n  ", "wiersz.\n",
     "{\n  \"a\": [1, 2],\n  \"b\": null\n}\n", "- item\n  - nested\n", "zażółć gęślą jaźń\n\ttab",

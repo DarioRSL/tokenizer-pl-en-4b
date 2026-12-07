@@ -6,7 +6,10 @@ chyba ze --strict-nfd).
 
   a. odwracalnosc: decode(encode(x)) == x na fuzzie losowych napisow unicode (bez surogatow,
      ze znakami laczacymi, CRLF, ciagami spacji, napisami specjalnymi) i na zestawach testowych;
-  b. tokeny nieosiagalne: token, ktorego nie da sie uzyskac kodowaniem jego wlasnych bajtow.
+  b. tokeny nieosiagalne: token, ktorego nie da sie uzyskac kodowaniem jego wlasnych bajtow
+     ANI w zadnym z krotkich kontekstow (E-006: definicja poprawiona, patrz `CONTEXT_STRINGS`; token ` I'` nie jest
+     kodowalny sam, bo regex trzyma ` I'm` w jednym kawalku, ale powstaje w ` I'M`; takich "tylko w kontekscie"
+     tokenow nie liczymy jako porazki, tylko raportujemy w `context_only`).
      Tokeny o poprawnym UTF-8 sprawdzamy pelnym `encode` (regex + scalenia). Tokeny z niepelnym
      UTF-8 (czesc znaku wielobajtowego) nie sa tekstem, wiec sprawdzamy je tylko na poziomie
      scalen (`model.tokenize` na jednym kawalku) i raportujemy OSOBNO (nie powoduja porazki);
@@ -128,6 +131,26 @@ def gate_roundtrip(tok: Tokenizer, fuzz_n: int, seed: int, test_files: list[Path
 # ---------------------------------------------------------------------------
 
 
+# Konteksty do bramki b (E-006): token, ktory nie daje sie zakodowac z wlasnych bajtow, uznajemy za osiagalny, jesli
+# powstaje w kodowaniu napisu `token + s` albo `s + token` dla jednego z krotkich napisow `s` (pojedyncze znaki ASCII,
+# spacja, nowa linia, tabulacja i kilka polskich liter; bez dobierania napisow pod konkretne tokeny).
+CONTEXT_STRINGS: tuple[str, ...] = tuple(
+    [chr(c) for c in range(0x20, 0x7F)] + ["\n", "\t", "\r\n", "ą", "ę", "ł", "ó", "ż", "é"]
+)
+
+
+def _context_reachable(tok: Tokenizer, items: list[tuple[int, str]]) -> dict[int, str]:
+    """Dla tokenow (id, tekst) szuka kontekstu, w ktorym token wystepuje w kodowaniu. Zwraca {id: przyklad napisu}."""
+    found: dict[int, str] = {}
+    for tid, text in items:
+        cands = [text + c for c in CONTEXT_STRINGS] + [c + text for c in CONTEXT_STRINGS]
+        for cand, e in zip(cands, tok.encode_batch(cands, add_special_tokens=False)):
+            if tid in e.ids:
+                found[tid] = cand
+                break
+    return found
+
+
 def gate_unreachable(tok: Tokenizer) -> dict:
     toks = regular_tokens(tok)
     cand: list[tuple[int, str]] = []
@@ -146,13 +169,18 @@ def gate_unreachable(tok: Tokenizer) -> dict:
     tok.encode_special_tokens = True  # tekst tokenu moze wygladac jak napis specjalny
     try:
         encs = tok.encode_batch([t for _, t in cand], add_special_tokens=False)
+        own_bad = [(i, t) for (i, t), e in zip(cand, encs) if e.ids != [i]]
+        in_context = _context_reachable(tok, own_bad)
     finally:
         tok.encode_special_tokens = prev
-    bad = [(i, t) for (i, t), e in zip(cand, encs) if e.ids != [i]]
+    bad = [(i, t) for i, t in own_bad if i not in in_context]
     bad_partial = [i for i, s in partial if [t.id for t in tok.model.tokenize(s)] != [i]]
     return {
         "regular_tokens": len(toks),
         "checked_text": len(cand),
+        "unreachable_own_bytes": len(own_bad),
+        "context_only": len(in_context),
+        "context_only_examples": [{"id": i, "text": t[:40], "context": in_context[i][:60]} for i, t in own_bad if i in in_context][:8],
         "unreachable_text": len(bad),
         "unreachable_text_fraction": round(len(bad) / max(1, len(cand)), 6),
         "examples": [{"id": i, "text": t[:40]} for i, t in bad[:8]],
@@ -376,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     ok = res["hard_gates_pass"]
     summary = (
         f"a roundtrip: {'OK' if res['a_roundtrip']['pass'] else 'PORAZKA'} | "
-        f"b nieosiagalne: {res['b_unreachable']['unreachable_text']} "
+        f"b nieosiagalne: {res['b_unreachable']['unreachable_text']} (z wlasnych bajtow {res['b_unreachable']['unreachable_own_bytes']}, tylko w kontekscie {res['b_unreachable']['context_only']}) "
         f"({'OK' if res['b_unreachable']['pass'] else 'PORAZKA'}) | "
         f"c wstrzykniecie: {'OK' if res['c_injection']['pass'] else 'PORAZKA'} | "
         f"d NFD x{res['d_nfd']['multiplier']} | e najdluzszy {res['e_longest']['longest_token_bytes']} B | "
