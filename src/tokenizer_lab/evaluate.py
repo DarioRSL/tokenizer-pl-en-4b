@@ -110,11 +110,14 @@ def split_label(item: str, default: str) -> tuple[str, str]:
 
 
 def write_per_doc_csv(
-    tokenizers: dict[str, Path], tests: dict[str, Path], out: Path, max_lines: int | None = None
+    tokenizers: dict[str, Path], tests: dict[str, Path], out: Path, max_lines: int | None = None,
+    literal_specials: bool = False,
 ) -> int:
     """Zapisuje wyniki per dokument w formacie czytanym przez weighted.py.
 
     Kolumny: tokenizer, domena, dokument, bajty, tokeny (bez tokenow specjalnych).
+    `literal_specials`: napisy tokenow specjalnych w tekscie (np. `<|im_start|>`) liczone jak zwykly tekst
+    (tryb bezpieczny, E-006), zeby tokenizer ze specjalnym tokenem nie dostawal 1 tokenu za napis, ktory u innych jest tekstem.
     Zwraca liczbe wierszy.
     """
     docs = {d: read_docs(p) for d, p in tests.items()}
@@ -126,6 +129,7 @@ def write_per_doc_csv(
         f.write("tokenizer,domena,dokument,bajty,tokeny\n")
         for name, tpath in tokenizers.items():
             tok = Tokenizer.from_file(str(tpath))
+            tok.encode_special_tokens = literal_specials
             for domena, texts in docs.items():
                 encs = tok.encode_batch(texts, add_special_tokens=False)
                 for i, (text, e) in enumerate(zip(texts, encs), 1):
@@ -298,6 +302,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--model-params", type=float, default=4.2e9, help="liczba parametrow modelu")
     p.add_argument("--max-lines", type=int, default=None, help="ogranicz liczbe wierszy na zestaw")
     p.add_argument("--json-out", type=Path, default=None, help="zapisz wynik JSON do pliku")
+    p.add_argument("--literal-specials", action="store_true",
+                   help="z --per-doc-csv: napisy tokenow specjalnych w tekscie liczone jak zwykly tekst (tryb bezpieczny)")
     p.add_argument(
         "--per-doc-csv", type=Path, default=None,
         help="zapisz bajty i tokeny per dokument (format dla tokenizer-weighted); "
@@ -319,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         for item in args.test:
             label, path = split_label(item, Path(item).stem)
             tests_pd[label] = Path(path)
-        n = write_per_doc_csv(toks, tests_pd, args.per_doc_csv, args.max_lines)
+        n = write_per_doc_csv(toks, tests_pd, args.per_doc_csv, args.max_lines, args.literal_specials)
         print(f"CSV per dokument: {args.per_doc_csv} ({n} wierszy)", file=sys.stderr)
         args.tokenizer = list(toks.values())
         args.test = [f"{k}={v}" for k, v in tests_pd.items()]

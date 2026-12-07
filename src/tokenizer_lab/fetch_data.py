@@ -109,6 +109,9 @@ class Source:
     text_cols: tuple[str, ...] = ()
     text_builder: str = ""
     risk_note: str = ""  # np. mozliwe nakladanie z cudzym zestawem testowym
+    # Dodatkowe pliki zrodla (E-006): gdy pula grup probki jest za mala na limit bajtow, braki dobieramy z tych plikow
+    # (inne pliki niz uzyty w pilocie, probkach i zbiorze rozwojowym, wiec rozlaczne z nimi).
+    topup_paths: tuple[str, ...] = ()
 
 
 # Rewizje: pelne commity. Dwa wpisy (finemath, codeparrot) w harnessie byly
@@ -205,10 +208,21 @@ AGENT_SOURCES: tuple[Source, ...] = (
            "trajectory", "en", "cc-by-4.0",
            f"karta zbioru na commicie {NEBIUS_REV[:8]} (front matter: license: cc-by-4.0, gated: false)",
            byte_quota=50, id_specs=(("instance_id", "model_name"),), text_cols=("trajectory",),
-           text_builder="swe_traj",
+           text_builder="swe_traj", topup_paths=("data/train-00001-of-00012.parquet", "data/train-00002-of-00012.parquet"),
            risk_note="trajektorie agenta SWE (powloka, edycje plikow); dokumenty >= 60000 znakow odpadaja z filtra, "
                      "wiec probka jest przesunieta ku krotszym trajektoriom"),
 )
+
+
+def agent_source(src: Source, render: str) -> Source:
+    """Zrodlo agentowe z wybranym renderem: `plain` (domyslny) albo `hermes` (tylko glaive; SWE-agent bez zmian)."""
+    if render not in ("plain", "hermes"):
+        raise ValueError(f"nieznany render agenta {render!r}")
+    if render == "hermes" and src.text_builder == "glaive":
+        return dataclasses.replace(src, text_builder="glaive_hermes",
+                                   revision_note=(src.revision_note + "; " if src.revision_note else "") +
+                                   "render Hermes/Qwen (render_glaive_hermes)")
+    return src
 
 
 def spec_name(cols: Iterable[str]) -> str:
@@ -235,10 +249,73 @@ def sanitize_specials(text: str) -> tuple[str, int]:
     return SPECIAL_LIKE.subn("\n", text)
 
 
+HERMES_INTRO = (
+    "You are a helpful assistant.\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+    "You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\n"
+    "For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n"
+    "<tool_call>\n{{\"name\": <function-name>, \"arguments\": <args-json-object>}}\n</tool_call>"
+)
+_GLAIVE_TURN = re.compile(r"\n*(USER|ASSISTANT|FUNCTION RESPONSE): ")
+_GLAIVE_ENDOFTEXT = re.compile(r"<\|endoftext\|>")
+
+
+def _glaive_functions(system: str) -> list[dict]:
+    """Definicje funkcji z pola `system` glaive (kolejne obiekty JSON po pierwszej linii)."""
+    head, _, rest = system.partition("\n")
+    dec, pos, out = json.JSONDecoder(), 0, []
+    while True:
+        i = rest.find("{", pos)
+        if i < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(rest, i)
+        except ValueError:
+            break
+        out.append(obj)
+        pos = end
+    return out
+
+
+def _hermes_call(body: str) -> str:
+    """`{"name": "f", "arguments": '{...}'}` (glaive) -> blok <tool_call> z argumentami jako obiektem JSON."""
+    name = re.search(r'"name":\s*"([^"]+)"', body)
+    m = re.search(r'"arguments":\s*(.*)\}\s*$', body, re.DOTALL)
+    raw = (m.group(1).strip() if m else "").strip()
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+        raw = raw[1:-1]
+    try:
+        args: Any = json.loads(raw) if raw else {}
+    except ValueError:
+        args = raw  # zepsuty JSON w zrodle zostaje jako napis
+    call = json.dumps({"name": name.group(1) if name else "", "arguments": args}, ensure_ascii=False)
+    return f"<tool_call>\n{call}\n</tool_call>"
+
+
+def render_glaive_hermes(system: str, chat: str) -> str:
+    """Dokument glaive w formacie Hermes/Qwen (propozycja do testu tokenizerow, nie decyzja o szablonie czatu):
+    blok <tools> z definicjami (jeden obiekt JSON na linie), wywolania w <tool_call>, wyniki w <tool_response>.
+    Napisy `<|...|>` zrodla (np. koniec tekstu) wypadaja; role zostaja jako `USER:`/`ASSISTANT:`."""
+    funcs = _glaive_functions(system)
+    tools = "\n".join(json.dumps({"type": "function", "function": f}, ensure_ascii=False) for f in funcs)
+    parts = [HERMES_INTRO.format(tools=tools) if funcs else "You are a helpful assistant."]
+    pieces = _GLAIVE_TURN.split(chat.strip())
+    for role, body in zip(pieces[1::2], pieces[2::2]):
+        body = _GLAIVE_ENDOFTEXT.sub("", body).strip()
+        if role == "FUNCTION RESPONSE":
+            parts.append(f"USER: <tool_response>\n{body}\n</tool_response>")
+        elif body.startswith("<functioncall>"):
+            parts.append("ASSISTANT: " + _hermes_call(body[len("<functioncall>"):].strip()))
+        else:
+            parts.append(f"{role}: {body}")
+    return "\n\n".join(parts)
+
+
 def render_text(builder: str, row: dict) -> str:
     """Sklada tekst dokumentu z kolumn (bez naszych tokenow specjalnych)."""
     if builder == "glaive":
         return f"{row['system']}\n\n{row['chat']}"
+    if builder == "glaive_hermes":
+        return render_glaive_hermes(row["system"], row["chat"])
     if builder == "swe_traj":
         parts = []
         for m in row["trajectory"] or []:
@@ -255,6 +332,7 @@ class Selection:
     row_groups_read: int = 0
     groups_used: list[int] = field(default_factory=list)  # numery grup w kolejnosci czytania
     specials_replaced: int = 0  # napisy <|...|> zamienione na nowa linie (tylko zrodla zlozone)
+    topup: list[dict] = field(default_factory=list)  # dobrane z dodatkowych plikow (Source.topup_paths), gdy pula byla za mala
 
 
 def select_docs(
@@ -566,6 +644,25 @@ def select_sample_docs(
                        exclude_ids=exclude_ids, groups=pool)
 
 
+def topup_sample(sel: Selection, src: Source, base: Source, sample_id: int, exclude: frozenset[str],
+                 exclude_ids: frozenset, opener: Any) -> None:
+    """Gdy pula grup jest za mala na limit bajtow, dobiera braki z `base.topup_paths` (inne pliki zrodla), bez duplikatow."""
+    short = (src.byte_quota or 0) - doc_bytes(sel.docs)
+    for tp in base.topup_paths:
+        if short <= 0:
+            break
+        tsrc = dataclasses.replace(src, path=tp, byte_quota=short)
+        have = {text_hash(d["text"]) for d in sel.docs}
+        tsel = select_docs(opener(tsrc), tsrc, seed=SHUFFLE_SEED_TRAIN + sample_id, exclude_hashes=exclude | have,
+                           exclude_ids=exclude_ids)
+        sel.docs.extend(tsel.docs)
+        sel.specials_replaced += tsel.specials_replaced
+        sel.dropped_excluded += tsel.dropped_excluded
+        sel.topup.append({"path": tp, "docs": len(tsel.docs), "bytes_utf8": doc_bytes(tsel.docs),
+                          "row_groups_used": sorted(tsel.groups_used), "wanted_bytes": short})
+        short = (src.byte_quota or 0) - doc_bytes(sel.docs)
+
+
 def build_sample_entry(
     sample_id: int, mb: int, sels: dict[str, Selection], outputs: dict[str, dict],
     metas: dict[str, dict], by_name: dict[str, Source], bases: dict[str, Source],
@@ -590,6 +687,8 @@ def build_sample_entry(
             "dropped_as_in_test_by_hash_or_id": sel.dropped_excluded,
             "output": outputs[name],
         }
+        if sel.topup:
+            sources[name]["topup_from_other_files"] = sel.topup
         if sel.specials_replaced:
             sources[name]["special_like_strings_replaced_with_newline"] = sel.specials_replaced
         if s.risk_note:
@@ -611,6 +710,7 @@ def build_sample_entry(
 def run_sample(
     out_dir: Path, manifest_path: Path, sample_id: int, mb: int,
     *, with_agent: bool = False, mix: dict[str, int] | None = None,
+    agent_render: str = "plain", tag: str = "",
 ) -> dict:
     """Pobiera probke 1-3: testy sa odtwarzane jak w `run` (do wykluczen i dowodu rozlacznosci).
 
@@ -620,13 +720,13 @@ def run_sample(
         raise SystemExit(f"Brak {manifest_path}: najpierw pilot (probka 0), bo jej grupy trzeba wykluczyc.")
     if with_agent and mix is None:
         mix = dict(DEFAULT_MIX)
-    suffix = "-agent" if with_agent else ("-mix" if mix else "")
+    suffix = ("-agent" if with_agent else ("-mix" if mix else "")) + (f"-{tag}" if tag else "")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     used0 = {s["name"]: s["selection"]["row_groups_read"] for s in manifest["sources"] if s["role"] == "train"}
     test_sha = {s["name"]: s["output"]["txt_sha256"] for s in manifest["sources"] if s["role"] == "test"}
     bases = {s.name: s for s in SOURCES if s.role == "train"}
     if with_agent:
-        bases.update({s.name: s for s in AGENT_SOURCES})
+        bases.update({s.name: agent_source(s, agent_render) for s in AGENT_SOURCES})
     by_name = {s.name: s for s in SOURCES if s.role == "test"}
     quotas = mix_quotas(mb, mix, bases) if mix else {}
 
@@ -654,6 +754,7 @@ def run_sample(
         print(f"[train {key}] {name} ({src.path}, limit {src.byte_quota})", flush=True)
         sels[name] = select_sample_docs(open_parquet(src), src, base, sample_id, used0.get(name, 0),
                                         exclude_hashes=exclude, exclude_ids=exclude_ids)
+        topup_sample(sels[name], src, base, sample_id, exclude, exclude_ids, open_parquet)
         outputs[name] = write_selection(src, sels[name], out_dir, subdir=sample_dir_name(sample_id, mb) + suffix)
         metas[name] = hub_file_meta(src)
         short = max(0, src.byte_quota - doc_bytes(sels[name].docs))
@@ -678,12 +779,13 @@ DEV_STATUS = ("te same zrodla co trening (glaive, SWE-agent): zawyza wynik agent
               "jednakowo; do porownan miedzy naszymi wariantami, nie z obcymi tokenizerami")
 
 
-def select_agent_dev(opener, quotas: dict[str, int] | None = None, pool_id: int = DEV_POOL_ID):
+def select_agent_dev(opener, quotas: dict[str, int] | None = None, pool_id: int = DEV_POOL_ID, render: str = "plain"):
     """Wybiera dokumenty dev dla kazdego zrodla agentowego z puli `pool_id` (`opener(source)` zwraca plik parquet)."""
     quotas = quotas or DEV_AGENT_QUOTAS
     sels: dict[str, Selection] = {}
     srcs: dict[str, Source] = {}
     for base in AGENT_SOURCES:
+        base = agent_source(base, render)
         src = dataclasses.replace(sample_source(base, pool_id, BASE_TRAIN_MB, quotas[base.name]),
                                   name=base.name.replace("train_", "dev_", 1), role="dev")
         sels[src.name] = select_sample_docs(opener(src), src, base, pool_id, 0,
@@ -737,14 +839,15 @@ def check_dev_disjoint(sels: dict[str, Selection], manifest: dict, root: Path = 
             "disjoint": not shared_groups and in_train == 0 and checked_files > 0}
 
 
-def run_agent_dev(out_dir: Path, manifest_path: Path) -> dict:
+def run_agent_dev(out_dir: Path, manifest_path: Path, render: str = "plain") -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    sels, srcs = select_agent_dev(open_parquet)
+    sels, srcs = select_agent_dev(open_parquet, render=render)
+    dev_name = "agent_dev" if render == "plain" else f"agent_dev_{render}"
     dropped = drop_dev_found_in_train(sels, manifest)
     docs = [d for sel in sels.values() for d in sel.docs]
     sub = out_dir / "dev"
     sub.mkdir(parents=True, exist_ok=True)
-    txt, jl = sub / "agent_dev.txt", sub / "agent_dev.jsonl"
+    txt, jl = sub / f"{dev_name}.txt", sub / f"{dev_name}.jsonl"
     txt.write_text(as_txt(docs), encoding="utf-8", newline="")
     with jl.open("w", encoding="utf-8", newline="") as w:
         for name, sel in sels.items():
@@ -753,7 +856,7 @@ def run_agent_dev(out_dir: Path, manifest_path: Path) -> dict:
                                    ensure_ascii=False) + "\n")
     dis = check_dev_disjoint(sels, manifest)
     entry = {
-        "name": "agent_dev", "role": "dev", "group": "agent", "status": DEV_STATUS,
+        "name": dev_name, "role": "dev", "group": "agent", "status": DEV_STATUS, "render": render,
         "created": dt.date.today().isoformat(), "pool_id": DEV_POOL_ID,
         "docs": len(docs), "bytes_utf8": doc_bytes(docs),
         "sources": {
@@ -768,7 +871,7 @@ def run_agent_dev(out_dir: Path, manifest_path: Path) -> dict:
         "output": {"txt": str(txt), "txt_sha256": sha256_file(txt), "jsonl": str(jl), "jsonl_sha256": sha256_file(jl)},
         "disjointness_from_train_samples": dis,
     }
-    manifest.setdefault("dev_sets", {})["agent_dev"] = entry
+    manifest.setdefault("dev_sets", {})[dev_name] = entry
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"odrzucone jako obecne w plikach treningowych: {dropped}")
     print(f"dev agent: {len(docs)} dok., {doc_bytes(docs)} B; rozlaczne z treningiem: {dis['disjoint']}")
@@ -878,6 +981,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="dodaj domene agentowa (glaive-function-calling-v2, SWE-agent-trajectories); tylko z probka 1-3")
     p.add_argument("--mix", default=None, metavar="pl=35,en=28,code=25,agent=7,math=5",
                    help="udzialy bajtowe grup (suma 100); domyslnie z --with-agent: pl=35,en=28,code=25,agent=7,math=5")
+    p.add_argument("--agent-render", choices=("plain", "hermes"), default="plain",
+                   help="render glaive: plain (jak w E-004) albo hermes (<tools>, <tool_call>, <tool_response>); dotyczy --with-agent i --agent-dev")
+    p.add_argument("--sample-tag", default="", help="dopisek do nazwy katalogu i klucza probki (np. h7, h15), zeby nie nadpisac istniejacej")
     args = p.parse_args(argv)
     if args.agent_dev and (args.train_sample_id or args.with_agent or args.mix or args.verify):
         p.error("--agent-dev dziala samodzielnie")
@@ -903,10 +1009,10 @@ def main(argv: list[str] | None = None) -> int:
         return verify(args.manifest)
     try:
         if args.agent_dev:
-            run_agent_dev(args.out, args.manifest)
+            run_agent_dev(args.out, args.manifest, args.agent_render)
         elif args.train_sample_id:
             run_sample(args.out, args.manifest, args.train_sample_id, args.train_mb or BASE_TRAIN_MB,
-                       with_agent=args.with_agent, mix=args.mix)
+                       with_agent=args.with_agent, mix=args.mix, agent_render=args.agent_render, tag=args.sample_tag)
         else:
             run(args.out, args.manifest)
     except ImportError as e:

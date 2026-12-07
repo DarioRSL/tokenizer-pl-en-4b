@@ -71,3 +71,17 @@ def test_measure_file_nie_liczy_tokenow_specjalnych_z_post_processora(tmp_path, 
     wynik, _ = evaluate.measure_file(tok, teksty)
     assert wynik["tokens_nfc"] == bez
     assert wynik["reversible_all"]
+
+
+def test_literal_specials_liczy_napis_specjalny_jak_tekst(tmp_path, corpus_file):
+    tok = Tokenizer.from_file(str(_trenuj(tmp_path, corpus_file, "t", 300)))
+    special = next(t.content for t in tok.get_added_tokens_decoder().values() if t.special)
+    (tmp_path / "x.jsonl").write_text(json.dumps({"text": f"ala {special} ma kota"}) + "\n", encoding="utf-8")
+    sciezka = tmp_path / "t" / "tokenizer.json"
+
+    def tokeny(literal):
+        wyj = tmp_path / f"o_{literal}.csv"
+        evaluate.write_per_doc_csv({"t": sciezka}, {"x": tmp_path / "x.jsonl"}, wyj, literal_specials=literal)
+        return int(list(csv.DictReader(wyj.open()))[0]["tokeny"])
+
+    assert tokeny(True) > tokeny(False)

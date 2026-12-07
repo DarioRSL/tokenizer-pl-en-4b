@@ -157,3 +157,66 @@ def test_dev_usuwa_dokumenty_obecne_w_plikach_treningowych(tmp_path):
     assert fd.drop_dev_found_in_train(sels, manifest) == {"dev_agent_glaive": 1, "dev_agent_swe_traj": 0}
     assert len(sel.docs) == n - 1
     assert fd.check_dev_disjoint(sels, manifest)["disjoint"]
+
+
+GLAIVE_SYSTEM = (
+    'SYSTEM: You are a helpful assistant with access to the following functions. Use them if required -\n'
+    '{\n    "name": "get_weather",\n    "description": "Weather",\n    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}\n}\n\n'
+    '{\n    "name": "other",\n    "description": "x"\n}\n'
+)
+GLAIVE_CHAT = (
+    "USER: Jaka pogoda w Krakowie?\n\n\n"
+    "ASSISTANT: <functioncall> {\"name\": \"get_weather\", \"arguments\": '{\"city\": \"Kraków\"}'} <|endoftext|>\n\n\n"
+    "FUNCTION RESPONSE: {\"temp\": 5}\n\n\n"
+    "ASSISTANT: Jest 5 stopni. <|endoftext|>"
+)
+
+
+def test_render_glaive_hermes_formatuje_narzedzia_wywolania_i_odpowiedzi():
+    from tokenizer_lab.fetch_data import render_glaive_hermes
+
+    out = render_glaive_hermes(GLAIVE_SYSTEM, GLAIVE_CHAT)
+    assert "<tools>\n" in out and "\n</tools>" in out
+    assert out.count('{"type": "function", "function": {"name": "get_weather"') == 1
+    assert '{"type": "function", "function": {"name": "other"' in out
+    assert '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Kraków"}}\n</tool_call>' in out
+    assert "USER: <tool_response>\n{\"temp\": 5}\n</tool_response>" in out
+    assert "ASSISTANT: Jest 5 stopni." in out
+    assert "<|" not in out and "<functioncall>" not in out
+
+
+def test_render_glaive_hermes_zepsuty_json_zostaje_napisem_a_brak_narzedzi_nie_daje_bloku_tools():
+    from tokenizer_lab.fetch_data import render_glaive_hermes
+
+    out = render_glaive_hermes("SYSTEM: You are a helpful assistant.\n",
+                               "USER: hej\n\n\nASSISTANT: <functioncall> {\"name\": \"f\", \"arguments\": '{bad'} <|endoftext|>")
+    assert "<tools>" not in out
+    assert '<tool_call>\n{"name": "f", "arguments": "{bad"}\n</tool_call>' in out
+
+
+def test_agent_source_hermes_zmienia_tylko_glaive():
+    from tokenizer_lab.fetch_data import AGENT_SOURCES, agent_source
+
+    by = {s.name: agent_source(s, "hermes") for s in AGENT_SOURCES}
+    assert by["train_agent_glaive"].text_builder == "glaive_hermes"
+    assert by["train_agent_swe_traj"].text_builder == "swe_traj"
+    assert all(agent_source(s, "plain") is s for s in AGENT_SOURCES)
+    with pytest.raises(ValueError):
+        agent_source(AGENT_SOURCES[0], "x")
+
+
+def test_topup_dobiera_braki_z_innych_plikow():
+    from test_fetch_data import doc
+
+    src = make_source(role="train", byte_quota=2000)
+    base = fd.dataclasses.replace(src, topup_paths=("inny.parquet",))
+    sel = fd.Selection(docs=[{"text": doc("stary", 500), "ids": {"id": "0"}, "lic": None}])
+    rows = [doc(f"nowy{i}", 600) for i in range(8)]
+    pf = FakeParquet([{"text": rows, "id": [f"n{i}" for i in range(8)]}])
+    fd.topup_sample(sel, src, base, 1, frozenset(), frozenset(), lambda s: pf)
+    assert fd.doc_bytes(sel.docs) >= 2000 and len(sel.docs) > 1
+    assert sel.topup and sel.topup[0]["path"] == "inny.parquet"
+    # bez brakow nic nie dobiera
+    sel2 = fd.Selection(docs=[{"text": "x" * 3000, "ids": {}, "lic": None}])
+    fd.topup_sample(sel2, src, base, 1, frozenset(), frozenset(), lambda s: 1 / 0)
+    assert not sel2.topup

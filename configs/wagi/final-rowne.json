@@ -1,0 +1,20 @@
+{
+  "nazwa": "final-rowne",
+  "status": "zamrozone 2026-12-07 (E-006), przed pomiarem na zbiorze koncowym",
+  "opis": "Odpowiednik publiczne-rowne dla zbioru koncowego E-006: po rowno na GRUPE (pl, en, matematyka, kod po 25%); w grupie pl trzy zestawy po rowno. Brak grupy agent: agent raportowany osobno (agent_hermes_final).",
+  "pochodzenie": "Przeniesienie profilu publiczne-rowne (docs/projekt-tokenizera.md sekcja 8 pkt 3) na zestawy data/final_manifest.json; zestawy dev Wolne Lektury i Dziennik Ustaw nie maja odpowiednika (inne zrodla rozlaczne z manifestami), PL ma trzy zestawy zamiast czterech.",
+  "wagi": {
+    "pl_fineweb2_final": 8.333333333333334,
+    "pl_finepdfs_edu_final": 8.333333333333334,
+    "pl_biblioteka_nauki_final": 8.333333333333334,
+    "en_fineweb_edu_final": 25.0,
+    "math_finemath_final": 25.0,
+    "code_python_final": 25.0
+  },
+  "grupy": {
+    "pl": ["pl_fineweb2_final", "pl_finepdfs_edu_final", "pl_biblioteka_nauki_final"],
+    "en": ["en_fineweb_edu_final"],
+    "math": ["math_finemath_final"],
+    "kod": ["code_python_final"]
+  }
+}
