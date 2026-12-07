@@ -128,6 +128,26 @@ pełny JSON do pliku z `--json`. Inne opcje: `--prob` (losowania Dirichleta, 10 
 `--bootstrap` (próby, 1 000), `--ziarno` (12345). Bootstrap jest w czystym Pythonie:
 dla tysięcy dokumentów na domenę może trwać dziesiątki sekund.
 
+## Jak uruchomić na prawdziwych tokenizerach
+
+`tokenizer-eval` potrafi sam wypisać plik wejściowy dla `tokenizer-weighted`: jeden wiersz
+na dokument (`tokenizer, domena, dokument, bajty, tokeny`). Bajty to `len(text.encode("utf-8"))`,
+tokeny liczone bez tokenów specjalnych. Etykiety podajesz jako `nazwa=ścieżka`; zestawy
+testowe to `.jsonl` (`{"text": ...}` na linię) albo `.txt` (jeden dokument na linię), puste
+dokumenty są pomijane. Nazwa domeny musi się zgadzać z kluczem w pliku wag.
+
+```bash
+uv run tokenizer-eval \
+    --tokenizer A=artifacts/tok-a/tokenizer.json B=artifacts/tok-b/tokenizer.json \
+    --test flores-pl=data/test/flores-pl.jsonl flores-en=data/test/flores-en.jsonl \
+    --per-doc-csv artifacts/per-doc.csv
+
+uv run tokenizer-weighted --wyniki artifacts/per-doc.csv \
+    --wagi configs/wagi/kod-mocny.json --baza A --json artifacts/wazony.json
+```
+
+`tokenizer-eval` nadal drukuje swoje tabele (kompresja, NFD, słownik); CSV powstaje obok.
+
 ## Czego narzędzie nie robi
 
 - Nie wybiera wag za zespół. `mieszanka-treningowa.json` czeka na prawdziwe udziały.

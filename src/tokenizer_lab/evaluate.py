@@ -76,9 +76,64 @@ def count_long_run_tokens(tok: Tokenizer, limit: int = LONG_RUN_LIMIT) -> int:
 
 
 def read_lines(path: Path, max_lines: int | None) -> list[str]:
+    if path.suffix.lower() == ".jsonl":
+        docs = read_docs(path)
+        return docs[:max_lines] if max_lines else docs
     with path.open(encoding="utf-8", newline="") as f:
         lines = f.read().splitlines(keepends=True)
     return lines[:max_lines] if max_lines else lines
+
+
+def read_docs(path: Path) -> list[str]:
+    """Dokumenty z pliku: .jsonl ({"text": ...} na linie) albo .txt (jeden dokument na linie).
+
+    Puste dokumenty sa pomijane (nie maja bajtow ani tokenow).
+    """
+    docs: list[str] = []
+    with path.open(encoding="utf-8", newline="") as f:
+        for raw in f:
+            if path.suffix.lower() == ".jsonl":
+                if not raw.strip():
+                    continue
+                text = json.loads(raw)["text"]
+            else:
+                text = raw.rstrip("\r\n")
+            if text.strip():
+                docs.append(text)
+    return docs
+
+
+def split_label(item: str, default: str) -> tuple[str, str]:
+    """'nazwa=sciezka' -> (nazwa, sciezka); bez '=' -> (default, item)."""
+    label, sep, path = item.partition("=")
+    return (label, path) if sep else (default, item)
+
+
+def write_per_doc_csv(
+    tokenizers: dict[str, Path], tests: dict[str, Path], out: Path, max_lines: int | None = None
+) -> int:
+    """Zapisuje wyniki per dokument w formacie czytanym przez weighted.py.
+
+    Kolumny: tokenizer, domena, dokument, bajty, tokeny (bez tokenow specjalnych).
+    Zwraca liczbe wierszy.
+    """
+    docs = {d: read_docs(p) for d, p in tests.items()}
+    if max_lines:
+        docs = {d: v[:max_lines] for d, v in docs.items()}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with out.open("w", encoding="utf-8", newline="") as f:
+        f.write("tokenizer,domena,dokument,bajty,tokeny\n")
+        for name, tpath in tokenizers.items():
+            tok = Tokenizer.from_file(str(tpath))
+            for domena, texts in docs.items():
+                encs = tok.encode_batch(texts, add_special_tokens=False)
+                for i, (text, e) in enumerate(zip(texts, encs), 1):
+                    if not e.ids:
+                        continue
+                    f.write(f"{name},{domena},{i},{len(text.encode('utf-8'))},{len(e.ids)}\n")
+                    n += 1
+    return n
 
 
 def measure_file(tok: Tokenizer, lines: list[str]) -> tuple[dict, set[int]]:
@@ -241,11 +296,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--model-params", type=float, default=4.2e9, help="liczba parametrow modelu")
     p.add_argument("--max-lines", type=int, default=None, help="ogranicz liczbe wierszy na zestaw")
     p.add_argument("--json-out", type=Path, default=None, help="zapisz wynik JSON do pliku")
+    p.add_argument(
+        "--per-doc-csv", type=Path, default=None,
+        help="zapisz bajty i tokeny per dokument (format dla tokenizer-weighted); "
+        "--tokenizer przyjmuje wtedy tez nazwa=sciezka, --test: .jsonl albo .txt",
+    )
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.per_doc_csv:
+        toks: dict[str, Path] = {}
+        for item in args.tokenizer:
+            name, path = split_label(str(item), item.parent.name if item.name == "tokenizer.json" else item.stem)
+            if name in toks:
+                raise SystemExit(f"powtorzona etykieta tokenizera: {name}")
+            toks[name] = Path(path)
+        tests_pd = {}
+        for item in args.test:
+            label, path = split_label(item, Path(item).stem)
+            tests_pd[label] = Path(path)
+        n = write_per_doc_csv(toks, tests_pd, args.per_doc_csv, args.max_lines)
+        print(f"CSV per dokument: {args.per_doc_csv} ({n} wierszy)", file=sys.stderr)
+        args.tokenizer = list(toks.values())
+        args.test = [f"{k}={v}" for k, v in tests_pd.items()]
     test_paths = parse_tests(args.test)
     tests = {label: read_lines(path, args.max_lines) for label, path in test_paths.items()}
     results: dict[str, dict] = {}
