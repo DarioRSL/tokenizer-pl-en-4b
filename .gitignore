@@ -227,3 +227,9 @@ __marimo__/
 data/raw/
 *.parquet
 artifacts/
+
+# v0.2: paczka, wyniki rund, tokenizer odniesienia kopiowany przez pack.sh
+dist/
+results*/
+ref/
+data/manifest_work.json

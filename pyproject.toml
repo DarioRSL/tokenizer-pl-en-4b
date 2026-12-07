@@ -14,6 +14,8 @@ dependencies = [
 [project.optional-dependencies]
 # Pobieranie korpusow z Hugging Face (tylko gdy budujesz dane wg manifestu).
 data = ["datasets>=3.0"]
+# Ocena 7 osi i analiza regresji (bootstrap).
+eval7 = ["numpy>=1.26"]
 
 [project.scripts]
 tokenizer-train = "tokenizer_lab.train:main"
@@ -24,6 +26,10 @@ tokenizer-fetch-data = "tokenizer_lab.fetch_data:main"
 tokenizer-train-super = "tokenizer_lab.superbpe:main"
 tokenizer-gates = "tokenizer_lab.gates:main"
 tokenizer-recycle = "tokenizer_lab.recycle:main"
+tokenizer-bgates = "tokenizer_lab.bgates:main"
+tokenizer-eval7 = "tokenizer_lab.eval7:main"
+tokenizer-regress = "tokenizer_lab.regress:main"
+tokenizer-fetch-eval7 = "tokenizer_lab.fetch_eval7:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
