@@ -87,3 +87,22 @@ Nie zmienia reguly wyboru z sekcji 4.
 3. **Zbior rozwojowy dla agenta:** wiersze z tych samych zrodel co dane agentowe (glaive, SWE-agent),
    rozlaczne z probka treningowa. Oznaczone jako "te same zrodla co trening", wiec zawyzaja wynik
    agenta wszystkich naszych wariantow jednakowo; do porownan miedzy naszymi wariantami, nie z obcymi.
+
+## 8. Poprawka w trakcie treningu (2026-12-07, przed odczytem jakiegokolwiek wyniku E-004)
+
+Zapisana, gdy E-004 juz trenowal, ale zanim zobaczylismy jakikolwiek wynik.
+
+1. **Dwie osie tylko do raportu kosztu, nie do przyjecia regula kompresji:** `\n` sklejone z wcieciem
+   oraz cyfry w grupach po 3 od prawej. Powod: kandydatka tok64k odrzucila je z powodu szkod zmierzonych
+   na modelach, nie na kompresji (bledy wciec w generowanym kodzie i gorsza arytmetyka; zrodla w jej
+   README: https://github.com/slayerlabs/tokenizer/tree/main/Ania/tok64k). Tamte pomiary dotycza modeli
+   ok. 1B-1,45B, wiec przeniesienie na 4,2B to zalozenie. Te osie mozna przyjac tylko po tescie na modelu.
+   Kombinacji z nimi nie trenujemy.
+2. **Nowa os do zarejestrowania przed treningiem: recykling martwych tokenow.** Po zbudowaniu tokenizera
+   usuwamy tokeny nieuzywane na probce wzietej z DANYCH TRENINGOWYCH (nigdy z testow) i uzupelniamy
+   zwolnione miejsca dalszymi scaleniami etapu 2, do tego samego rozmiaru. Regula wyboru jak w sekcji 4.
+   Po recyklingu ponownie bramki i, dla 128k, sprawdzenie prefiksu rodziny zagniezdzonej.
+3. **Definicja "wygranej" z kandydatami spoza naszego repo**, ustalona przed wynikami: ten sam rozmiar
+   slownika, zbior koncowy rozlaczny z manifestami danych wszystkich porownywanych kandydatow, profil
+   `publiczne-rowne`, przedzial 95% roznicy w calosci powyzej zera, wszystkie bramki zaliczone.
+   Remis statystyczny nazywamy remisem.
