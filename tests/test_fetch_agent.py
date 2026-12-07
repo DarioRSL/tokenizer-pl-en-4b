@@ -75,3 +75,85 @@ def test_flagi_cli_nie_dzialaja_z_pilotem(capsys):
         fd.parse_args(["--train-sample-id", "1", "--mix", "pl=35,en=28,code=25,agent=7,math=5"])
     a = fd.parse_args(["--train-sample-id", "1", "--train-mb", "20", "--with-agent"])
     assert a.with_agent and a.mix is None
+
+
+# --- zbior rozwojowy agenta (E-004) ------------------------------------------------------------
+
+
+def fake_agent_pf(src, n_groups=12):
+    groups = []
+    for g in range(n_groups):
+        if src.text_builder == "glaive":
+            chats = [f"USER: g{g}d{i} " * 30 + "ASSISTANT: ok" for i in range(8)]
+            groups.append({"system": ["SYSTEM x"] * 8, "chat": chats})
+        else:
+            traj = [[{"role": "ai", "text": f"g{g}d{i} " * 40, "system_prompt": None}] for i in range(8)]
+            groups.append({"trajectory": traj, "instance_id": [f"i{g}_{i}" for i in range(8)],
+                           "model_name": ["m"] * 8})
+    return FakeParquet(groups)
+
+
+def test_dev_agenta_z_puli_3_rozlaczny_z_probkami_1_i_2(tmp_path):
+    quotas = {"train_agent_glaive": 3000, "train_agent_swe_traj": 3000}
+    sels, srcs = fd.select_agent_dev(fake_agent_pf, quotas)
+    assert set(sels) == {"dev_agent_glaive", "dev_agent_swe_traj"}
+    assert all(s.role == "dev" for s in srcs.values())
+    dev_groups = {n: set(s.groups_used) for n, s in sels.items()}
+    assert all(dev_groups[n] for n in dev_groups)
+    manifest = {"train_samples": {}}
+    for sid in (1, 2):
+        entry = {"sources": {}}
+        for base in fd.AGENT_SOURCES:
+            src = fd.sample_source(base, sid, 300, 6000)
+            sel = fd.select_sample_docs(fake_agent_pf(src), src, base, sid, 0,
+                                        exclude_hashes=frozenset(), exclude_ids=frozenset())
+            out = fd.write_selection(src, sel, tmp_path, subdir=f"s{sid}")
+            entry["sources"][base.name] = {"row_groups_used": sorted(sel.groups_used), "output": out}
+        manifest["train_samples"][f"{sid}-300-agent"] = entry
+    dis = fd.check_dev_disjoint(sels, manifest)
+    assert dis["disjoint"], dis
+    assert dis["train_files_scanned"] == 4 and dis["dev_docs_found_in_train_files"] == 0
+
+
+def test_dev_wykrywa_wspolna_grupe_i_dokument(tmp_path):
+    sels, srcs = fd.select_agent_dev(fake_agent_pf, {"train_agent_glaive": 3000, "train_agent_swe_traj": 3000})
+    sel = sels["dev_agent_glaive"]
+    p = tmp_path / "t.txt"
+    p.write_text(fd.as_txt(sel.docs), encoding="utf-8")
+    manifest = {"train_samples": {"x": {"sources": {"train_agent_glaive": {
+        "row_groups_used": sorted(sel.groups_used), "output": {"txt": str(p)}}}}}}
+    dis = fd.check_dev_disjoint(sels, manifest)
+    assert not dis["disjoint"] and dis["shared_row_groups"] and dis["dev_docs_found_in_train_files"] == len(sel.docs)
+
+
+def test_agent_dev_cli_i_verify_dev(tmp_path):
+    assert fd.parse_args(["--agent-dev"]).agent_dev
+    with pytest.raises(SystemExit):
+        fd.parse_args(["--agent-dev", "--with-agent", "--train-sample-id", "1"])
+    sels, srcs = fd.select_agent_dev(fake_agent_pf, {"train_agent_glaive": 3000, "train_agent_swe_traj": 3000})
+    docs = [d for s in sels.values() for d in s.docs]
+    txt, jl = tmp_path / "agent_dev.txt", tmp_path / "agent_dev.jsonl"
+    txt.write_text(fd.as_txt(docs), encoding="utf-8")
+    jl.write_text("{}\n", encoding="utf-8")
+    manifest = {"sources": [], "dev_sets": {"agent_dev": {"output": {
+        "txt": str(txt), "txt_sha256": fd.sha256_file(txt), "jsonl": str(jl), "jsonl_sha256": fd.sha256_file(jl)}}}}
+    mp = tmp_path / "m.json"
+    import json
+    mp.write_text(json.dumps(manifest), encoding="utf-8")
+    assert fd.verify(mp) == 0
+    jl.write_text("{ }\n", encoding="utf-8")
+    assert fd.verify(mp) == 1
+
+
+def test_dev_usuwa_dokumenty_obecne_w_plikach_treningowych(tmp_path):
+    sels, _ = fd.select_agent_dev(fake_agent_pf, {"train_agent_glaive": 3000, "train_agent_swe_traj": 3000})
+    sel = sels["dev_agent_glaive"]
+    n = len(sel.docs)
+    assert n >= 2
+    p = tmp_path / "t.txt"
+    p.write_text(fd.as_txt(sel.docs[:1]), encoding="utf-8")  # jeden duplikat w treningu
+    manifest = {"train_samples": {"x": {"sources": {"train_agent_glaive": {
+        "row_groups_used": [], "output": {"txt": str(p)}}}}}}
+    assert fd.drop_dev_found_in_train(sels, manifest) == {"dev_agent_glaive": 1, "dev_agent_swe_traj": 0}
+    assert len(sel.docs) == n - 1
+    assert fd.check_dev_disjoint(sels, manifest)["disjoint"]

@@ -14,7 +14,14 @@ Idea (po ludzku). Zwykly BPE zaczyna od bajtow i scala najczestsze pary, ale tyl
 Zakresy (`--scope`):
   line   : kawalek = litery, interpunkcja i POJEDYNCZE spacje w obrebie jednej linii; nigdy nie
            przechodzi przez znak nowej linii, wciecie, cyfre ani przez 2 i wiecej spacji;
-  words4 : j.w., ale najwyzej 4 "slowa" (ciagi bez bialych znakow) rozdzielone pojedynczymi spacjami.
+  words4 : j.w., ale najwyzej 4 "slowa" (ciagi bez bialych znakow) rozdzielone pojedynczymi spacjami;
+  none   : BEZ superwordow (os ablacji E-004): zwykle BPE na regexie bazy, cala pojemnosc w etapie 1,
+           pre-tokenizer w pliku = regex bazy, etap 2 pomijany (`--base-vocab` jest wtedy ignorowane:
+           baza = `--total-vocab` minus blok specjalnych).
+
+Wciecie (`--nl-indent`, os ablacji E-004): do regexu bazy i szerokiego dodajemy do 16 spacji lub tabow
+po nowej linii do JEDNEGO kawalka (`\\n    ` zamiast `\\n` + `    `). Zmiana dotyczy obu regexow naraz,
+zeby szeroki dalej byl zgrubieniem bazowego.
 
 Jak jeden plik HF odtwarza oba etapy. tokenizer.json ma: (1) pre_tokenizer = JEDEN szeroki regex
 (Split "isolated" + ByteLevel bez wlasnego regexu), (2) liste scalen = scalenia bazy, potem scalenia
@@ -97,16 +104,20 @@ DIGITS = {
 _DIGIT_SLOT = r"\p{N}{1,3}"
 _O200K_PUNCT = r" ?[^\s\p{L}\p{N}]+[\r\n/]*"
 _O200K_PUNCT_NL = r" ?[^\s\p{L}\p{N}]+"
+_NEWLINE_ALT = r"|\s*[\r\n]+|"
+_NEWLINE_INDENT_ALT = r"|\s*[\r\n]+[ \t]{0,16}|"
 SCOPES = {"line": "*", "words4": "{0,3}"}
+SCOPE_CHOICES = sorted(SCOPES) + ["none"]
 BASE_PATTERN_NAMES = sorted(set(base_train.PATTERN_NAMES) | {"o200k-nl"})
 
 
-def base_pattern(name: str, digits: str) -> str:
+def base_pattern(name: str, digits: str, nl_indent: bool = False) -> str:
     """Waski regex bazy z polityka cyfr.
 
     `o200k-nl` = o200k z jedna zmiana: galaz interpunkcji nie dokleja `\\r\\n` (w o200k jest
     ` ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*`; `/` i tak nalezy do klasy, wiec zmienia sie tylko nowa linia).
-    Bez tego granica przed nowa linia byla by granica szerokiego regexu, ktorej baza nie ma."""
+    Bez tego granica przed nowa linia byla by granica szerokiego regexu, ktorej baza nie ma.
+    `nl_indent`: galaz nowej linii dokleja do 16 spacji/tabow wciecia (jeden kawalek)."""
     if name == "o200k-nl":
         src = base_train.get_pattern("o200k")
         if _O200K_PUNCT not in src:
@@ -116,10 +127,15 @@ def base_pattern(name: str, digits: str) -> str:
         src = base_train.get_pattern(name)
     if src.count(_DIGIT_SLOT) != 1:
         raise ValueError(f"wzorzec {name!r} nie ma pojedynczej grupy cyfr {_DIGIT_SLOT}; wybierz inny --pretokenizer")
-    return src.replace(_DIGIT_SLOT, DIGITS[digits])
+    src = src.replace(_DIGIT_SLOT, DIGITS[digits])
+    if nl_indent:
+        if src.count(_NEWLINE_ALT) != 1:
+            raise ValueError(f"wzorzec {name!r} nie ma pojedynczej galezi nowej linii {_NEWLINE_ALT}")
+        src = src.replace(_NEWLINE_ALT, _NEWLINE_INDENT_ALT)
+    return src
 
 
-def wide_pattern(scope: str, digits: str) -> str:
+def wide_pattern(scope: str, digits: str, nl_indent: bool = False) -> str:
     """Szeroki regex (zakres superwordu): cyfry | nowe linie | kawalek linii | biale znaki.
 
     Kawalek linii = [jeden bialy znak (nie nowa linia)]? + ciag znakow bez bialych i bez cyfr,
@@ -128,7 +144,7 @@ def wide_pattern(scope: str, digits: str) -> str:
     rep = SCOPES[scope]
     return (
         DIGITS[digits]
-        + r"|\s*[\r\n]+"
+        + (r"|\s*[\r\n]+[ \t]{0,16}" if nl_indent else r"|\s*[\r\n]+")
         + r"|[^\S\r\n]?[^\s\p{N}]+(?: [^\s\p{N}]+)" + rep
         + r"|\s+(?!\S)"
         + r"|\s+"
@@ -613,6 +629,11 @@ def build(args: argparse.Namespace) -> dict:
     if args.nest_from:
         parent_path, parent_cfg, parent_tok = load_parent(args.nest_from)
         parent = (parent_path, parent_cfg, parent_tok)
+        if parent_cfg["scope"] == "none":
+            raise SystemExit("--nest-from: rodzic bez superwordow (scope none) nie ma etapu 2, ktory dalo by kontynuowac")
+        if bool(parent_cfg.get("nl_indent", False)) != args.nl_indent:
+            raise SystemExit(f"--nl-indent {args.nl_indent} rozni sie od rodzica ({bool(parent_cfg.get('nl_indent', False))}); "
+                             "w rodzinie zagniezdzonej dziedziczymy regex")
         for k in ("scope", "digits", "pretokenizer", "max_token_bytes"):
             given = getattr(args, k)
             if given is not None and given != parent_cfg[k]:
@@ -635,8 +656,9 @@ def build(args: argparse.Namespace) -> dict:
         block = parent_cfg["special_block_size"]
     else:
         names, block = load_special_names(args.special_tokens)
-    base_pat = base_pattern(args.pretokenizer, args.digits)
-    wide_pat = wide_pattern(args.scope, args.digits)
+    no_super = args.scope == "none"
+    base_pat = base_pattern(args.pretokenizer, args.digits, args.nl_indent)
+    wide_pat = base_pat if no_super else wide_pattern(args.scope, args.digits, args.nl_indent)
     files = base_train.expand_inputs(args.input)
     if not files:
         raise SystemExit("Brak plikow wejsciowych dla podanych sciezek/wzorcow.")
@@ -653,7 +675,7 @@ def build(args: argparse.Namespace) -> dict:
     for f in prepared[:8]:
         with f.open("r", encoding="utf-8", newline="") as fh:
             sample_text.append("".join(line for _, line in zip(range(300), fh)))
-    violations = check_coarsening(base_pat, wide_pat, sample_text)
+    violations = [] if no_super else check_coarsening(base_pat, wide_pat, sample_text)
     if violations and not args.allow_noncoarse:
         raise SystemExit("Szeroki regex ma granice, ktorych baza nie ma (tokeny bazy bylyby nieosiagalne). "
                          f"Przyklady: {violations!r}. Zmien --pretokenizer albo uzyj --allow-noncoarse.")
@@ -676,6 +698,9 @@ def build(args: argparse.Namespace) -> dict:
         id_space = args.total_vocab
         s0 = parent_cfg["special_block_start"]
     else:
+        s0 = args.total_vocab - block
+        if no_super:
+            args.base_vocab = s0  # cala pojemnosc w bazie
         t = time.time()
         stage1 = base_train.train_tokenizer(
             prepared, args.base_vocab, args.pretokenizer, [], args.min_frequency,
@@ -688,10 +713,11 @@ def build(args: argparse.Namespace) -> dict:
         regular = vocab1
         base_merges = merges1
         n_base_merges = len(merges1)
-        s0 = args.total_vocab - block
         if len(vocab1) > s0:
             raise SystemExit("--base-vocab nie miesci sie przed blokiem tokenow specjalnych")
-        n_target = s0 - len(vocab1)
+        if no_super and len(vocab1) < s0 and not args.allow_short:
+            raise SystemExit(f"Etap 1 dal tylko {len(vocab1)} z {s0} tokenow (za maly korpus); uzyj --allow-short.")
+        n_target = 0 if no_super else s0 - len(vocab1)
         next_id = len(vocab1)
         encoder = wide_tokenizer(vocab1, merges1, wide_pat)
         specials = {s0 + k: n for k, n in enumerate(names)}
@@ -700,7 +726,10 @@ def build(args: argparse.Namespace) -> dict:
 
     # --- korpus etapu 2 ----------------------------------------------------------------------
     t = time.time()
-    chunks, chunk_stats = collect_chunks(encoder, iter_blocks(prepared, args.stage2_sample_every))
+    if no_super:
+        chunks, chunk_stats = collections.Counter(), {}
+    else:
+        chunks, chunk_stats = collect_chunks(encoder, iter_blocks(prepared, args.stage2_sample_every))
     timings["encode_chunks_s"] = round(time.time() - t, 1)
 
     tokstr = {i: s for s, i in regular.items()}
@@ -732,6 +761,7 @@ def build(args: argparse.Namespace) -> dict:
         "arxiv_method": "https://arxiv.org/abs/2503.13423",
         "scope": args.scope,
         "digits": args.digits,
+        "nl_indent": args.nl_indent,
         "pretokenizer": args.pretokenizer,
         "max_token_bytes": args.max_token_bytes,
         "base_vocab_requested": None if parent else args.base_vocab,
@@ -787,7 +817,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--output", type=Path, required=True, help="katalog wyjsciowy")
     p.add_argument("--base-vocab", type=int, default=49152, help="rozmiar slownika bazy (256 bajtow + scalenia etapu 1), bez tokenow specjalnych")
     p.add_argument("--total-vocab", type=int, default=65536, help="calkowita przestrzen ID (zwykle + blok specjalnych na koncu 64k)")
-    p.add_argument("--scope", choices=sorted(SCOPES), default=None, help="zakres superwordu (domyslnie line)")
+    p.add_argument("--scope", choices=SCOPE_CHOICES, default=None, help="zakres superwordu: line (domyslnie) | words4 | none (bez superwordow, zwykle BPE na regexie bazy)")
+    p.add_argument("--nl-indent", action="store_true", help="nowa linia + do 16 spacji/tabow wciecia jako jeden kawalek (regex bazy i szeroki)")
     p.add_argument("--max-token-bytes", type=int, default=None, help="najdluzszy token w bajtach (domyslnie 32)")
     p.add_argument("--stage2-sample-every", type=int, default=1, help="etap 2 uczy sie z co N-tego bloku po 64 linie (1 = wszystko)")
     p.add_argument("--digits", choices=sorted(DIGITS), default=None, help="cyfry: single | group3_left | group3_right (domyslnie single)")

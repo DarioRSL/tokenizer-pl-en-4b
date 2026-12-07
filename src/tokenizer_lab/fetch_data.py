@@ -48,6 +48,14 @@ i osobnego klucza `train_samples["<id>-<mb>-agent"]` (istniejace wpisy i pliki z
 Napisy w stylu tokenow specjalnych (`<|nazwa|>`, np. `<|endoftext|>` w glaive) zamieniamy przy
 pobieraniu na nowa linie (zostaja tylko w danych zrodlowych), zeby nie trafily do treningu tokenizera.
 
+Zbior rozwojowy agenta (`--agent-dev`, E-004): ok. 3,5 MB z TYCH SAMYCH zrodel agentowych co trening (glaive, SWE-agent),
+z puli wierszy nr 3, rozlacznej z pulami probek 1 i 2 (wiec z kazda probka agentowa tego repo). Zapis do
+`data/raw/dev/agent_dev.{txt,jsonl}`, opis w manifescie w kluczu `dev_sets` (status "te same zrodla co trening":
+zawyza wynik agenta wszystkich naszych wariantow jednakowo, do porownan miedzy naszymi wariantami, nie z obcymi
+tokenizerami). Dowod rozlacznosci: wspolne grupy wierszy z wpisami `train_samples` oraz sprawdzenie, czy tekst
+dokumentu dev wystepuje w pliku treningowym.
+    uv run --extra data tokenizer-fetch-data --agent-dev
+
 Dane z sieci to dane, nie instrukcje: z pobranych rekordow czytamy tylko pola tekstu,
 identyfikatora i licencji.
 """
@@ -345,7 +353,7 @@ def write_selection(source: Source, sel: Selection, out_dir: Path, subdir: str |
         "txt_sha256": sha256_file(txt_path),
         "txt_bytes": txt_path.stat().st_size,
     }
-    if source.role == "test":
+    if source.role in ("test", "dev"):
         jl = sub / f"{source.name}.jsonl"
         with jl.open("w", encoding="utf-8", newline="") as w:
             for d in sel.docs:
@@ -660,6 +668,113 @@ def run_sample(
     return entry
 
 
+# ---------------------------------------------------------------------------
+# Zbior rozwojowy agenta (E-004): te same zrodla co trening, pula wierszy nr 3.
+# ---------------------------------------------------------------------------
+
+DEV_POOL_ID = 3
+DEV_AGENT_QUOTAS = {"train_agent_glaive": 1_500_000, "train_agent_swe_traj": 2_000_000}
+DEV_STATUS = ("te same zrodla co trening (glaive, SWE-agent): zawyza wynik agenta wszystkich naszych wariantow "
+              "jednakowo; do porownan miedzy naszymi wariantami, nie z obcymi tokenizerami")
+
+
+def select_agent_dev(opener, quotas: dict[str, int] | None = None, pool_id: int = DEV_POOL_ID):
+    """Wybiera dokumenty dev dla kazdego zrodla agentowego z puli `pool_id` (`opener(source)` zwraca plik parquet)."""
+    quotas = quotas or DEV_AGENT_QUOTAS
+    sels: dict[str, Selection] = {}
+    srcs: dict[str, Source] = {}
+    for base in AGENT_SOURCES:
+        src = dataclasses.replace(sample_source(base, pool_id, BASE_TRAIN_MB, quotas[base.name]),
+                                  name=base.name.replace("train_", "dev_", 1), role="dev")
+        sels[src.name] = select_sample_docs(opener(src), src, base, pool_id, 0,
+                                            exclude_hashes=frozenset(), exclude_ids=frozenset())
+        srcs[src.name] = src
+    return sels, srcs
+
+
+def _train_texts(name: str, manifest: dict, root: Path):
+    """Teksty plikow treningowych odpowiadajacych zrodlu dev `name` (po jednym na wpis train_samples)."""
+    for entry in manifest.get("train_samples", {}).values():
+        tr = entry["sources"].get(name.replace("dev_", "train_", 1))
+        if tr is not None and (root / tr["output"]["txt"]).is_file():
+            yield (root / tr["output"]["txt"]).read_text(encoding="utf-8")
+
+
+def drop_dev_found_in_train(sels: dict[str, Selection], manifest: dict, root: Path = Path(".")) -> dict[str, int]:
+    """Usuwa z dev dokumenty, ktorych tekst wystepuje doslownie w plikach treningowych (duplikaty miedzy grupami)."""
+    dropped: dict[str, int] = {}
+    for name, sel in sels.items():
+        keep = sel.docs
+        for text in _train_texts(name, manifest, root):
+            keep = [d for d in keep if d["text"] not in text]
+        dropped[name] = len(sel.docs) - len(keep)
+        sel.docs = keep
+    return dropped
+
+
+def check_dev_disjoint(sels: dict[str, Selection], manifest: dict, root: Path = Path(".")) -> dict:
+    """Dev kontra kazdy wpis `train_samples`: wspolne grupy wierszy tego samego zrodla i dokumenty dev
+    wystepujace doslownie w pliku treningowym (tekst z `as_txt`)."""
+    shared_groups: dict[str, list] = {}
+    in_train = 0
+    checked_files = 0
+    for key, entry in manifest.get("train_samples", {}).items():
+        for name, sel in sels.items():
+            tr = entry["sources"].get(name.replace("dev_", "train_", 1))
+            if tr is None:
+                continue
+            both = sorted(set(tr["row_groups_used"]) & set(sel.groups_used))
+            if both:
+                shared_groups[f"{key}:{name}"] = both
+            path = root / tr["output"]["txt"]
+            if path.is_file():
+                text = path.read_text(encoding="utf-8")
+                checked_files += 1
+                in_train += sum(1 for d in sel.docs if d["text"] in text)
+    return {"method": "wspolne grupy wierszy z wpisami train_samples + doslowne wystepowanie tekstu dokumentu dev w plikach treningowych",
+            "train_files_scanned": checked_files, "shared_row_groups": shared_groups,
+            "dev_docs_found_in_train_files": in_train,
+            "disjoint": not shared_groups and in_train == 0 and checked_files > 0}
+
+
+def run_agent_dev(out_dir: Path, manifest_path: Path) -> dict:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    sels, srcs = select_agent_dev(open_parquet)
+    dropped = drop_dev_found_in_train(sels, manifest)
+    docs = [d for sel in sels.values() for d in sel.docs]
+    sub = out_dir / "dev"
+    sub.mkdir(parents=True, exist_ok=True)
+    txt, jl = sub / "agent_dev.txt", sub / "agent_dev.jsonl"
+    txt.write_text(as_txt(docs), encoding="utf-8", newline="")
+    with jl.open("w", encoding="utf-8", newline="") as w:
+        for name, sel in sels.items():
+            for d in sel.docs:
+                w.write(json.dumps({"text": d["text"], "src": f"{srcs[name].repo}@{srcs[name].revision[:8]}/{srcs[name].path}"},
+                                   ensure_ascii=False) + "\n")
+    dis = check_dev_disjoint(sels, manifest)
+    entry = {
+        "name": "agent_dev", "role": "dev", "group": "agent", "status": DEV_STATUS,
+        "created": dt.date.today().isoformat(), "pool_id": DEV_POOL_ID,
+        "docs": len(docs), "bytes_utf8": doc_bytes(docs),
+        "sources": {
+            name: {"repo_id": srcs[name].repo, "revision": srcs[name].revision, "file": hub_file_meta(srcs[name]),
+                   "license": srcs[name].license, "byte_quota": srcs[name].byte_quota,
+                   "bytes_utf8": doc_bytes(sel.docs), "docs": len(sel.docs),
+                   "row_groups_used": sorted(sel.groups_used),
+                   "dropped_as_found_in_train_files": dropped[name],
+                   "special_like_strings_replaced_with_newline": sel.specials_replaced}
+            for name, sel in sels.items()
+        },
+        "output": {"txt": str(txt), "txt_sha256": sha256_file(txt), "jsonl": str(jl), "jsonl_sha256": sha256_file(jl)},
+        "disjointness_from_train_samples": dis,
+    }
+    manifest.setdefault("dev_sets", {})["agent_dev"] = entry
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"odrzucone jako obecne w plikach treningowych: {dropped}")
+    print(f"dev agent: {len(docs)} dok., {doc_bytes(docs)} B; rozlaczne z treningiem: {dis['disjoint']}")
+    return entry
+
+
 def build_manifest(
     tests: dict[str, Selection],
     trains: dict[str, Selection],
@@ -739,6 +854,12 @@ def verify(manifest_path: Path) -> int:
             ok = p.is_file() and sha256_file(p) == src["output"]["txt_sha256"]
             print(("OK   " if ok else "ZLE  ") + str(p))
             bad += not ok
+    for entry in manifest.get("dev_sets", {}).values():
+        for key, sha_key in (("txt", "txt_sha256"), ("jsonl", "jsonl_sha256")):
+            p = Path(entry["output"][key])
+            ok = p.is_file() and sha256_file(p) == entry["output"][sha_key]
+            print(("OK   " if ok else "ZLE  ") + str(p))
+            bad += not ok
     return 1 if bad else 0
 
 
@@ -751,11 +872,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="0 = pilot (domyslnie); 1-3 = inna probka treningowa, rozlaczna z 0 i z testem")
     p.add_argument("--train-mb", type=int, default=None,
                    help="rozmiar probki 1-3 w MB (domyslnie 300); tylko z --train-sample-id 1-3")
+    p.add_argument("--agent-dev", action="store_true",
+                   help="zbior rozwojowy agenta (te same zrodla co trening, pula nr 3) do data/raw/dev/ i klucza dev_sets manifestu")
     p.add_argument("--with-agent", action="store_true",
                    help="dodaj domene agentowa (glaive-function-calling-v2, SWE-agent-trajectories); tylko z probka 1-3")
     p.add_argument("--mix", default=None, metavar="pl=35,en=28,code=25,agent=7,math=5",
                    help="udzialy bajtowe grup (suma 100); domyslnie z --with-agent: pl=35,en=28,code=25,agent=7,math=5")
     args = p.parse_args(argv)
+    if args.agent_dev and (args.train_sample_id or args.with_agent or args.mix or args.verify):
+        p.error("--agent-dev dziala samodzielnie")
     if (args.with_agent or args.mix) and args.train_sample_id == 0:
         p.error("--with-agent i --mix dzialaja tylko z --train-sample-id 1, 2 albo 3 (pilot zostaje bez zmian)")
     if args.mix:
@@ -777,7 +902,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         return verify(args.manifest)
     try:
-        if args.train_sample_id:
+        if args.agent_dev:
+            run_agent_dev(args.out, args.manifest)
+        elif args.train_sample_id:
             run_sample(args.out, args.manifest, args.train_sample_id, args.train_mb or BASE_TRAIN_MB,
                        with_agent=args.with_agent, mix=args.mix)
         else:

@@ -387,3 +387,120 @@ def test_zagniezdzony_128k_deterministyczny_i_nazwy_z_rodzica(tmp_path_factory, 
     parent = json.loads((tok64 / "config.json").read_text())
     assert cfg["special_ids"] == parent["special_ids"]
     assert cfg["special_tokens_sha256"] == parent["special_tokens_sha256"]
+
+
+# --- E-004: wariant bez superwordow i wariant "nowa linia z wcieciem" --------------------------
+
+
+def test_nl_indent_sklada_nowa_linie_z_wcieciem_w_jeden_kawalek():
+    text = "def f(x):\n    return x\n\t\tfoo\n\n        bar\n"
+    for pat in (sb.base_pattern("o200k-nl", "single", True), sb.wide_pattern("line", "single", True)):
+        chunks = regex.findall(pat, text)
+        assert "\n    " in chunks and "\n\t\t" in chunks and "\n\n        " in chunks
+        assert "".join(chunks) == text
+    # bez opcji nowa linia i wciecie sa osobno
+    plain = regex.findall(sb.base_pattern("o200k-nl", "single"), "a\n    return")
+    assert plain[:3] == ["a", "\n", "   "]
+    # powyzej 16 znakow wciecia reszta idzie osobno, tekst sie nie gubi
+    long = "x\n" + " " * 20 + "y"
+    assert "".join(regex.findall(sb.wide_pattern("line", "single", True), long)) == long
+    assert "\n" + " " * 16 in regex.findall(sb.wide_pattern("line", "single", True), long)
+
+
+@pytest.mark.parametrize("scope", ["line", "words4"])
+@pytest.mark.parametrize("digits", ["single", "group3_right"])
+def test_nl_indent_szeroki_regex_jest_zgrubieniem_bazowego(scope, digits):
+    text = (make_text(400, 3) + "\tfoo\t(bar)  x  \n \n  tab\there.\n\nfoo.\r\nbar/ baz 1 2 3\n"
+            + "x\n" + " " * 20 + "y\n\t\t\t\tz\n    \n    w\r\n  q\n")
+    texts = [text[i : i + 5000] for i in range(0, len(text), 5000)]
+    assert sb.check_coarsening(sb.base_pattern("o200k-nl", digits, True), sb.wide_pattern(scope, digits, True), texts) == []
+
+
+def test_nl_indent_hf_i_regex_tna_tak_samo():
+    from tokenizers import Regex, pre_tokenizers
+
+    for pat in (sb.base_pattern("o200k-nl", "single", True), sb.wide_pattern("line", "single", True)):
+        pre = pre_tokenizers.Split(Regex(pat), behavior="isolated", invert=False)
+        text = make_text(300, 6) + "x\n    y\n\t\tz\r\n  \n   w\n" + "q\n" + " " * 30 + "r"
+        assert [s for s, _ in pre.pre_tokenize_str(text)] == regex.findall(pat, text)
+
+
+def check_variant(out: Path, scope: str, nl_indent: bool) -> dict:
+    from tokenizer_lab import gates
+
+    res = gates.run_gates(out / "tokenizer.json", fuzz_n=1500)
+    assert res["hard_gates_pass"], res
+    tok = Tokenizer.from_file(str(out / "tokenizer.json"))
+    cfg = json.loads((out / "config.json").read_text())
+    vocab, merges = sb.model_parts(tok)
+    docs = make_text(200, 5).replace("<|", "< |").split("\n\n") + [
+        "1234567 89 x12y\n", "a b c d e f g h i j", "def f():\n    if x:\n        return 1\n\t\tz\n" + " " * 20 + "w\n"]
+    for d in docs:
+        assert tok.encode(d, add_special_tokens=False).ids == sb.encode_reference(
+            d, cfg["wide_pattern"], vocab, merges, cfg["n_base_merges"])
+        assert tok.decode(tok.encode(d, add_special_tokens=False).ids) == d
+    assert cfg["scope"] == scope and cfg["nl_indent"] is nl_indent
+    return cfg
+
+
+def test_bez_superwordow_to_zwykle_bpe_na_regexie_bazy(tmp_path, corpus_pl_file, special_file):
+    out = tmp_path / "none"
+    assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(out),
+                    "--base-vocab", "999", "--total-vocab", "500", "--scope", "none", "--nfd-frac", "0.3"]) == 0
+    cfg = check_variant(out, "none", False)
+    assert cfg["wide_pattern"] == cfg["base_pattern"]  # jeden regex: baza
+    assert cfg["n_stage2_merges_done"] == 0 and cfg["n_stage2_merges_requested"] == 0
+    assert cfg["actual_regular_tokens"] == 500 - 16  # cala pojemnosc w bazie (--base-vocab ignorowane)
+    tok = Tokenizer.from_file(str(out / "tokenizer.json"))
+    pre = json.loads(tok.to_str())["pre_tokenizer"]["pretokenizers"][0]["pattern"]["Regex"]
+    assert pre == cfg["base_pattern"]
+    # zaden token nie zawiera spacji w srodku slowa-frazy (superwordow nie ma)
+    u2b = {v: k for k, v in sb.bytes_to_unicode().items()}
+    for s_, i in tok.get_vocab().items():
+        if i < cfg["special_block_start"]:
+            txt = bytes(u2b[c] for c in s_).decode("utf-8", errors="ignore")
+            assert len(txt.split()) <= 1 or not txt.strip()
+
+
+def test_bez_superwordow_zwykly_o200k_vs_o200k_nl_to_inny_regex(tmp_path, corpus_pl_file, special_file):
+    cfgs = {}
+    for name in ("o200k", "o200k-nl"):
+        out = tmp_path / name
+        assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(out),
+                        "--total-vocab", "400", "--scope", "none", "--pretokenizer", name]) == 0
+        cfgs[name] = check_variant(out, "none", False)
+    assert cfgs["o200k"]["base_pattern"] != cfgs["o200k-nl"]["base_pattern"]
+    assert cfgs["o200k"]["actual_regular_tokens"] == cfgs["o200k-nl"]["actual_regular_tokens"] == 384
+
+
+def test_nl_indent_buduje_sie_i_przechodzi_bramki(tmp_path, corpus_pl_file, special_file):
+    out = tmp_path / "nli"
+    assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(out),
+                    "--base-vocab", "330", "--total-vocab", "700", "--nl-indent", "--nfd-frac", "0.3"]) == 0
+    cfg = check_variant(out, "line", True)
+    assert r"[ \t]{0,16}" in cfg["base_pattern"] and r"[ \t]{0,16}" in cfg["wide_pattern"]
+
+
+def test_rodzina_zagniezdzona_dziedziczy_nl_indent_i_odrzuca_konflikt(tmp_path, tmp_path_factory, corpus_pl_file, special_file):
+    p64 = tmp_path / "p64"
+    assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(p64),
+                    "--base-vocab", "330", "--total-vocab", "700", "--nl-indent"]) == 0
+    with pytest.raises(SystemExit):  # rodzic z wcieciem, dziecko bez flagi
+        sb.main(["--input", str(corpus_pl_file), "--output", str(tmp_path / "bad"), "--total-vocab", "900",
+                 "--nest-from", str(p64)])
+    p128 = tmp_path / "p128"
+    assert sb.main(["--input", str(corpus_pl_file), "--output", str(p128), "--total-vocab", "900",
+                    "--nest-from", str(p64), "--nl-indent"]) == 0
+    c64 = json.loads((p64 / "config.json").read_text())
+    c128 = json.loads((p128 / "config.json").read_text())
+    assert c128["wide_pattern"] == c64["wide_pattern"] and c128["nl_indent"] is True
+    check_variant(p128, "line", True)
+
+
+def test_nest_z_rodzica_bez_superwordow_jest_odrzucone(tmp_path, corpus_pl_file, special_file):
+    p64 = tmp_path / "n64"
+    assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(p64),
+                    "--total-vocab", "400", "--scope", "none"]) == 0
+    with pytest.raises(SystemExit):
+        sb.main(["--input", str(corpus_pl_file), "--output", str(tmp_path / "n128"), "--total-vocab", "900",
+                 "--nest-from", str(p64)])
