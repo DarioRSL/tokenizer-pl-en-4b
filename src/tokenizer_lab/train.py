@@ -165,14 +165,15 @@ def build_special_tokens(extra: list[str] | None, reserved: int) -> list[str]:
     return base
 
 
-def build_pretokenizer(name: str) -> pre_tokenizers.PreTokenizer:
+def build_pretokenizer(name: str, pattern: str | None = None) -> pre_tokenizers.PreTokenizer:
     """Regex tnie tekst na kawalki, potem ByteLevel zamienia bajty na znaki.
 
     use_regex=False: ByteLevel nie dokłada własnego regexu GPT-2, bo ciecie
     robi nasz wzorzec. add_prefix_space=False: nie doklejamy spacji do
     poczatku tekstu (inaczej tekst nie bylby odwracalny 1:1).
     """
-    pattern = get_pattern(name)
+    if pattern is None:  # jawny wzorzec pozwala budowac pochodne (np. superbpe.py)
+        pattern = get_pattern(name)
     return pre_tokenizers.Sequence(
         [
             pre_tokenizers.Split(Regex(pattern), behavior="isolated", invert=False),
@@ -196,20 +197,27 @@ def train_tokenizer(
     pretokenizer: str,
     special_tokens: list[str],
     min_frequency: int = 2,
+    pattern: str | None = None,
+    max_token_length: int | None = None,
 ) -> Tokenizer:
-    """Trenuje byte-level BPE. vocab_size liczy tez 256 bajtow i tokeny specjalne."""
+    """Trenuje byte-level BPE. vocab_size liczy tez 256 bajtow i tokeny specjalne.
+
+    `pattern` (opcjonalnie) zastepuje wzorzec nazwany w `pretokenizer`; `max_token_length`
+    ogranicza dlugosc tokenu w bajtach (w byte-level jeden znak alfabetu = jeden bajt)."""
     if vocab_size < 256 + len(special_tokens):
         raise ValueError("vocab_size mniejszy niz 256 bajtow + tokeny specjalne")
     tok = Tokenizer(models.BPE(unk_token=None))
     tok.normalizer = None  # celowo: brak normalizacji = pelna odwracalnosc
-    tok.pre_tokenizer = build_pretokenizer(pretokenizer)
+    tok.pre_tokenizer = build_pretokenizer(pretokenizer, pattern)
     tok.decoder = decoders.ByteLevel()
+    extra = {} if max_token_length is None else {"max_token_length": max_token_length}
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size,
         min_frequency=min_frequency,
         special_tokens=special_tokens,
         initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
         show_progress=False,
+        **extra,
     )
     tok.train([str(f) for f in files], trainer)
     return tok

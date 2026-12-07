@@ -32,6 +32,9 @@ pyproject.toml          konfiguracja projektu (uv)
 src/tokenizer_lab/
   train.py              trening byte-level BPE (HF tokenizers)
   evaluate.py           pomiary: bajty/token, kara NFD, nieuzyte tokeny, wstrzykniecie...
+  superbpe.py           trening dwuetapowy (baza BPE + superwordy), rodzina zagniezdzona 64k -> 128k
+  gates.py              bramki techniczne: odwracalnosc, nieosiagalne tokeny, wstrzykniecie, NFD...
+configs/special_tokens.json   propozycja 256 tokenow specjalnych (do decyzji zespolu)
 lekcje/                 skrypty do nauki (BPE od zera, NFC vs NFD) + tekst przykladowy
 docs/DZIENNIK.md        dziennik eksperymentow
 docs/lekcje/            opisy lekcji
@@ -57,6 +60,15 @@ uv run python lekcje/01_nfc_nfd.py
 uv run python -m tokenizer_lab.train \
     --input lekcje/tekst_przykladowy.txt \
     --vocab-size 400 --pretokenizer llama3 --output artifacts/maly-400
+
+# Tokenizer z superwordami (SuperBPE) i bramki techniczne
+uv run tokenizer-train-super --input "data/raw/train/*.txt" --base-vocab 49152 --total-vocab 65536 \
+    --scope line --nfd-frac 0.2 --output artifacts/super-64k
+uv run tokenizer-train-super --input "data/raw/train/*.txt" --total-vocab 131072 \
+    --nest-from artifacts/super-64k --nfd-frac 0.2 --output artifacts/super-128k
+uv run tokenizer-gates artifacts/super-64k/tokenizer.json --json-out artifacts/super-64k/gates.json
+# dane z domena agentowa (probka 1-3, osobny katalog i klucz manifestu)
+uv run --extra data tokenizer-fetch-data --train-sample-id 1 --train-mb 20 --with-agent
 
 # Pomiary (ten sam plik jako zestaw testowy - tylko demonstracja!)
 uv run python -m tokenizer_lab.evaluate \
