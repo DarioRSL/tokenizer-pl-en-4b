@@ -23,6 +23,7 @@ tokenizer-family-cost = "tokenizer_lab.family_cost:main"
 tokenizer-fetch-data = "tokenizer_lab.fetch_data:main"
 tokenizer-train-super = "tokenizer_lab.superbpe:main"
 tokenizer-gates = "tokenizer_lab.gates:main"
+tokenizer-recycle = "tokenizer_lab.recycle:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
