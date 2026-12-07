@@ -98,7 +98,7 @@ def iter_source(src: dict, seed: int) -> Iterator[tuple[str, str]]:
                     yield f"{name}@rg{g}#{j}", v
     elif kind == "json":  # lista JSON albo JSONL
         raw = f.read().decode("utf-8")
-        recs = json.loads(raw) if raw.lstrip()[:1] == "[" else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        recs = json.loads(raw) if raw.lstrip()[:1] == "[" else [json.loads(x) for x in raw.split("\n") if x.strip()]
         order = list(range(len(recs)))
         random.Random(f"e005-{seed}-{name}").shuffle(order)
         for i in order:

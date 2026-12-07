@@ -65,7 +65,7 @@ def prepare(tokenizer_path: str, corpus: Path, out: Path, verify_every: int = 50
         if done.exists():  # wznowienie
             meta["shards"][sp.stem] = json.loads(done.read_text())
             continue
-        rows = [json.loads(x) for x in sp.read_text(encoding="utf-8").splitlines()]
+        rows = [json.loads(x) for x in sp.read_text(encoding="utf-8").split("\n") if x.strip()]
         texts = [r["text"] for r in rows]
         flat, lens = encode_docs(tk, bos, added, vocab, texts, verify_every, sp.name)
         flat.tofile(out / "train" / f"{sp.stem}.bin")
@@ -73,7 +73,7 @@ def prepare(tokenizer_path: str, corpus: Path, out: Path, verify_every: int = 50
         done.write_text(json.dumps(info))
         meta["shards"][sp.stem] = info
     for ep in sorted((corpus / "eval").glob("*.jsonl")):
-        rows = [json.loads(x) for x in ep.read_text(encoding="utf-8").splitlines()]
+        rows = [json.loads(x) for x in ep.read_text(encoding="utf-8").split("\n") if x.strip()]
         texts = [r["text"] for r in rows]
         flat, lens = encode_docs(tk, bos, added, vocab, texts, 1, ep.name)
         flat.tofile(out / "eval" / f"{ep.stem}.bin")

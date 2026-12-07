@@ -26,7 +26,9 @@ def load(results: Path) -> dict[str, dict[int, dict]]:
     for rj in sorted(results.glob("*/s*/results.json")):
         r = json.loads(rj.read_text())
         docs: dict[tuple[str, str], tuple[float, int]] = {}
-        for line in (rj.parent / "per_doc.jsonl").read_text().splitlines():
+        for line in (rj.parent / "per_doc.jsonl").read_text(encoding="utf-8").split("\n"):
+            if not line.strip():
+                continue
             d = json.loads(line)
             docs[(d["domain"], d["id"])] = (d["bits"], d["bytes"])
         r["_docs"] = docs
