@@ -132,3 +132,12 @@ raportowana osobno; przy tej osi strata na PL lub kodzie jest kosztem do decyzji
    Wynik E-004 wzgledem v8 i tok64k na zbiorze rozwojowym traktujemy jako nierozstrzygniety, bo nasze
    dane treningowe pochodza z tych samych rodzin zrodel co zbior rozwojowy (np. kod:
    codeparrot-clean-train vs codeparrot-clean-valid).
+
+## 11. Poprawka (2026-12-07 wieczorem): rodzina 64k / 96k / 128k, przed treningiem 96k
+
+Kandydaci do prezentacji to rodzina z jednego przepisu, zagniezdzona lancuchowo: 64k jest prefiksem
+96k, a 96k prefiksem 128k (te same ID i te same ID tokenow specjalnych w calej rodzinie). 96k budujemy
+`--nest-from` wybranego 64k, a 128k `--nest-from` 96k. Do porownania informacyjnie: 128k zagniezdzony
+bezposrednio na 64k (E-004). Regula 128k z PROGI.md bez zmian; 96k raportujemy jako punkt posredni
+krzywej, bez osobnej reguly. Czwarty wariant: 64k z osia agentowa (Hermes, 15%), jesli regula jej nie
+przyjmie, pokazany jako wariant pod agentow z kosztem na PL/EN/kodzie.
