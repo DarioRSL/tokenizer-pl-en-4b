@@ -88,8 +88,8 @@ def test_bootstrap_detects_clear_difference_and_noise():
 
 def test_budget_shape_numbers():
     s = BU.ModelShape()
-    assert 55e6 < s.body_params() < 65e6  # ok. 60M bez embeddingow
-    assert s.embed_params() == 65536 * 640
+    assert 29e6 < s.body_params() < 32e6  # ok. 30M bez embeddingow
+    assert s.embed_params() == 65536 * 512
     s128 = BU.ModelShape(vocab=131072)
     assert s128.embed_params() == 2 * s.embed_params()
     bpt = {"pl": 4.0, "en": 4.0, "code": 4.0, "agent": 4.0, "math": 4.0}
@@ -302,3 +302,74 @@ def test_status_daemon_snapshot_and_cost_guard(tmp_path, monkeypatch):
     (root / "START_TS").write_text(str(now - 29 * 3600))
     st = S.snapshot(root, usd_per_h=1.0, usd_limit=30.0, now=now)
     assert (root / "STOP").exists() and "wydatek" in st["guard"]
+
+
+def test_model_30m_shape_and_queue():
+    s = BU.ModelShape()
+    assert (s.d_model, s.n_layers, s.n_heads, s.d_ff, s.ctx) == (512, 8, 8, 1792, 2048)
+    assert 29e6 < s.body_params() < 32e6  # ok. 30M ciala
+    assert s.embed_params() == 65536 * 512
+    emb_share = s.embed_params() / s.total_params()
+    assert 0.5 < emb_share < 0.55  # przy 30M embeddingi to ok. polowa parametrow
+    s128 = BU.ModelShape(vocab=131072)
+    assert s128.embed_params() / s128.total_params() > 0.65
+    # kolejka: kazde zadanie bierze pierwsza wolna karte, w kolejnosci listy
+    span, plan = BU.queue_schedule([3.0, 3.0, 3.0, 3.0, 1.0, 1.0], 4)
+    assert span == 4.0 and sum(len(p) for p in plan) == 6
+    span1, _ = BU.queue_schedule([2.0, 2.0, 2.0], 1)
+    assert span1 == 6.0
+    # 12 rownych przebiegow na 4 kartach = 3 fale; na 8 kartach 2 fale (czas = 2, nie 1,5)
+    assert BU.queue_schedule([1.0] * 12, 4)[0] == 3.0 and BU.queue_schedule([1.0] * 12, 8)[0] == 2.0
+
+
+def test_real_config_matches_budget_params():
+    torch = pytest.importorskip("torch")
+    from model_ab.model import LM, Config
+
+    cfg = Config(vocab=1024)
+    body, total = LM(cfg).n_params()
+    s = BU.ModelShape(vocab=1024)
+    assert body == s.body_params() and total == s.total_params()
+
+
+def test_estimate_plan_on_mock_offer():
+    from model_ab import estimate as E
+
+    o = {"id": 1, "gpu_name": "A100 PCIE", "num_gpus": 4, "dph_total": 2.0, "dlperf": 380.0, "reliability2": 0.99, "disk_space": 500,
+         "inet_down": 900, "cuda_max_good": 13.0, "geolocation": "Estonia, EE", "cpu_cores_effective": 32, "cpu_ram": 100000}
+    assert E.eligible(o) and not E.eligible({**o, "geolocation": "Shanghai, CN"}) and not E.eligible({**o, "reliability2": 0.97})
+    p4, p2 = E.plan(o, 1.5e9, 3, 1.0), E.plan({**o, "num_gpus": 2}, 1.5e9, 3, 1.0)
+    assert p4["z128"]["wall_h"] < p2["z128"]["wall_h"]       # wiecej kart = krocej
+    assert p4["z128"]["cost"] > 0 and p4["pilot_h"] > 0 and p2["pilot_h"] == 0 and E.plan({**o, "num_gpus": 1}, 1.5e9, 3, 1.0)["pilot_h"] == 0
+
+
+def test_status_per_card_and_queue_projection(tmp_path, monkeypatch):
+    from model_ab import status as S
+
+    root = tmp_path
+    for d in ("runs/t1/s1", "runs/t2/s1", "tok/t1", "tok/t2", "logs"):
+        (root / d).mkdir(parents=True)
+    monkeypatch.setenv("E005_TOKENIZERS", "t1 t2")
+    monkeypatch.setenv("E005_EXTRA_TOKENIZERS", "")
+    monkeypatch.setenv("E005_SEEDS", "1")
+    monkeypatch.setenv("E005_TOKENS_PER_RUN", "360000000")
+    monkeypatch.setenv("E005_PILOT", "0")
+    monkeypatch.setenv("E005_NGPU", "2")
+    monkeypatch.setattr(S, "gpu_info", lambda: [{"gpu": 0, "util": 95.0, "mem_used_mb": 9000.0, "mem_total_mb": 24000.0, "temp": "60", "power_w": "300"},
+                                              {"gpu": 1, "util": 93.0, "mem_used_mb": 9100.0, "mem_total_mb": 24000.0, "temp": "61", "power_w": "310"}])
+    now = 3_000_000.0
+    (root / "START_TS").write_text(str(now - 600))
+    (root / "phase.json").write_text(json.dumps({"phase": "train"}))
+    (root / "calib64.json").write_text(json.dumps({"tok_s_per_gpu": 100_000}))
+    for i, t in enumerate(("t1", "t2")):
+        log = root / f"runs/{t}/s1/train_log.jsonl"
+        log.write_text("\n".join(json.dumps(x) for x in [{"start": {"steps": 2000, "gpu": str(i)}},
+                       {"step": 500 * (i + 1), "loss_nats_tok": 5.0, "tok_s": 100_000, "train_bpb_est": 2.0, "lr": 1e-3}]) + "\n")
+        os.utime(log, (now, now))
+    st = S.snapshot(root, usd_per_h=2.0, usd_limit=30.0, now=now)
+    assert [c["gpu"] for c in st["cards"]] == [0, 1] and [c["run"] for c in st["cards"]] == ["t1/s1", "t2/s1"]
+    assert st["cards"][0]["step"] == 500 and st["cards"][1]["step"] == 1000 and st["cards"][0]["eta_min"] > st["cards"][1]["eta_min"]
+    assert st["gpu_util_busy_mean"] == pytest.approx(94.0) and st["n_gpu"] == 2
+    # dwie karty pracuja rownolegle: ETA = najdluzszy przebieg, nie suma
+    one_run_h = 360e6 / 100_000 / 3600
+    assert st["eta_h"] < one_run_h and st["eta_h"] > 0.5 * one_run_h

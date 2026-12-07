@@ -13,9 +13,9 @@ import torch.nn.functional as F
 @dataclass
 class Config:
     vocab: int = 65_536
-    d_model: int = 640
-    n_layers: int = 12
-    n_heads: int = 10
+    d_model: int = 512
+    n_layers: int = 8
+    n_heads: int = 8
     d_ff: int = 1792
     ctx: int = 2048
     rope_theta: float = 10_000.0

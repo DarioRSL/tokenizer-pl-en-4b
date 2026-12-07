@@ -2,7 +2,7 @@
 
 KONCZY SIE kodem != 0 (zeby obudzic koordynatora), nigdy nie niszczy instancji. Kody wyjscia:
   10 faza done (wyniki gotowe do odbioru)   2 instancja zniknela / nie dziala   3 blad SSH 2 razy z rzedu
-  4 bezczynnosc GPU (< 10% przez 2 odczyty w fazie GPU)   5 status.json albo postep treningu stoi > 20 min
+  4 bezczynnosc kart z przebiegiem (< 10% przez 2 odczyty w fazie GPU)   5 status.json albo postep treningu stoi > 20 min
   6 koszt > 90% limitu   7 faza failed/stopped albo guard STOP na podzie   8 faza data trwa za dlugo (> 90 min)
 Logika decyzji (`decide`) jest czysta i testowana na atrapie (tests/test_model_ab.py); wejscie sieciowe w `RealSource`.
 Uzycie: model_ab/watch.sh <instance_id> <usd_limit> <usd_per_h>   (opakowuje w caffeinate -i)
@@ -71,7 +71,7 @@ def decide(state: State, now: float, inst: dict | None, status: dict | None, ssh
     if phase in GPU_PHASES:
         if now - state.last_progress_ts > STALE_S and phase in ("train", "pilot"):
             return 5, f"brak postepu kroku od {int((now - state.last_progress_ts) / 60)} min"
-        util = status.get("gpu_util_mean")
+        util = status.get("gpu_util_busy_mean", status.get("gpu_util_mean"))  # srednia po kartach z aktywnym przebiegiem (puste karty w ogonie kolejki to norma)
         if util is not None and util < IDLE_UTIL:
             state.idle_reads += 1
             if state.idle_reads >= 2 and phase != "calib":
@@ -90,8 +90,9 @@ def decide(state: State, now: float, inst: dict | None, status: dict | None, ssh
 def line(now: float, status: dict | None, inst: dict | None, msg: str, usd_per_h: float, started: float | None, st: State) -> str:
     s = status or {}
     spent = ((now - (started or st.start_wall)) / 3600.0) * usd_per_h
-    return (f"{time.strftime('%F %T', time.localtime(now))} phase={s.get('phase')} run={s.get('tokenizer_seed')} step={s.get('step')}/{s.get('steps')} "
-            f"tok/s={s.get('tok_s')} bpb~={s.get('train_bpb_est')} gpu_util={s.get('gpu_util_mean')} done={s.get('done_runs')}/{s.get('planned_runs')} "
+    cards = " ".join(f"g{c['gpu']}:{(c.get('run') or '-')}@{c.get('step')}/{c.get('steps')}" for c in s.get("cards", []))
+    return (f"{time.strftime('%F %T', time.localtime(now))} phase={s.get('phase')} cards=[{cards}] "
+            f"gpu_util_busy={s.get('gpu_util_busy_mean')} done={s.get('done_runs')}/{s.get('planned_runs')} "
             f"eta_h={s.get('eta_h')} spent~${spent:.2f} proj=${s.get('usd_projected_total')} guard={s.get('guard')} err={s.get('last_error') or '-'} | {msg}")
 
 

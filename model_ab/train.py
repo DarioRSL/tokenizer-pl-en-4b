@@ -70,9 +70,9 @@ def main() -> None:
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-shards", type=int, default=0, help="0 = wszystkie; >0 pierwsze N w kolejnosci z ziarna")
-    ap.add_argument("--d-model", type=int, default=640)
-    ap.add_argument("--n-layers", type=int, default=12)
-    ap.add_argument("--n-heads", type=int, default=10)
+    ap.add_argument("--d-model", type=int, default=512)
+    ap.add_argument("--n-layers", type=int, default=8)
+    ap.add_argument("--n-heads", type=int, default=8)
     ap.add_argument("--d-ff", type=int, default=1792)
     ap.add_argument("--ctx", type=int, default=2048)
     ap.add_argument("--tokens-per-step", type=int, default=131072)
@@ -147,7 +147,8 @@ def main() -> None:
 
     emit({"start": {"name": a.name, "seed": a.seed, "steps": steps, "tokens_total": stream.total, "bytes_consumed": bytes_consumed,
                     "n_params_body": n_body, "n_params_total": n_total, "device": device, "tokens_per_step": tps,
-                    "dropped_tail_tokens": dropped_tail, "shards": len(order)}})
+                    "dropped_tail_tokens": dropped_tail, "shards": len(order),
+                    "gpu": os.environ.get("CUDA_VISIBLE_DEVICES", ""), "micro_bs": micro}})
     t0 = time.time(); t_last = t0; step_last = step0
     model.train()
     stop_file = os.environ.get("E005_STOP_FILE", "")

@@ -1,7 +1,8 @@
 """Demon statusu i strazy kosztu E-005 (dziala na podzie, tylko stdlib).
 
-Co ~60 s zapisuje $ROOT/status.json (faza, tokenizer, ziarno, krok, tok/s, strata, ETA, GPU, czas, koszt, ostatni blad),
-a po kalibracji pilnuje limitu kosztu: znany $/h (E005_USD_PER_H) x czas od startu. Przy projekcji ponad limit:
+Co ~60 s zapisuje $ROOT/status.json (faza, aktywne przebiegi, WIERSZ NA KARTE: przebieg/krok/tok/s/ETA/util/pamiec, ETA calosci, czas, koszt,
+ostatni blad), a po kalibracji pilnuje limitu kosztu: znany $/h CALEJ instancji (E005_USD_PER_H) x czas od startu; projekcja = symulacja kolejki
+przebiegow na N kartach (jeden przebieg na karte). Przy projekcji ponad limit:
 1) najpierw rezygnuje z ramienia 128k (plik SKIP_EXTRA), 2) jesli dalej ponad limit lub wydatek >= 95% limitu: plik STOP
 (train.py zapisuje ckpt.pt i konczy, run_all nie startuje nowych przebiegow). Instancji NIE niszczy: decyduje koordynator.
 
@@ -19,8 +20,10 @@ from pathlib import Path
 
 GUARD_FRAC = 0.97       # projekcja ponad 97% limitu = dzialanie
 HARD_SPENT_FRAC = 0.95  # wydatek ponad 95% limitu = STOP bez wzgledu na projekcje
-# koszt FLOPs na token 128k wzgledem 64k (6 x N razem + uwaga: ~1,31x), z docs/e005-plan-modele.md sekcja 7
-VOCAB_COST = {"128": 1.31}
+# koszt FLOPs na token 128k wzgledem 64k (6 x N razem + uwaga), z budget.ModelShape (model ~30M ciala: ok. 1,42x)
+from .budget import ModelShape, queue_schedule
+
+VOCAB_COST = {"128": ModelShape(vocab=131072).train_flops_per_token() / ModelShape().train_flops_per_token()}
 
 
 def read_json(p: Path, default=None):
@@ -134,27 +137,36 @@ def snapshot(root: Path, usd_per_h: float, usd_limit: float, now: float | None =
             continue
         r = steps_rec[-1]
         evals = [x["eval"] for x in recs if "eval" in x]
-        active.append({"run": f"{lg.parent.parent.name}/{lg.parent.name}", "step": r["step"], "steps": start_rec.get("steps"),
+        active.append({"run": f"{lg.parent.parent.name}/{lg.parent.name}", "gpu": start_rec.get("gpu"), "step": r["step"], "steps": start_rec.get("steps"),
                        "tok_s": r.get("tok_s"), "loss_nats_tok": r["loss_nats_tok"], "train_bpb_est": r.get("train_bpb_est"),
                        "lr": r.get("lr"), "last_eval_bpb": (evals[-1].get("weighted_bpb_publiczne_rowne") if evals else None)})
-    rates = [a["tok_s"] for a in active if a["tok_s"] and "128" not in a["run"]]
-    rate = (sum(rates) / len(rates)) if rates else None
+    rates = [a["tok_s"] for a in active if a["tok_s"] and "128" not in a["run"] and not a["run"].startswith("pilot")]
+    rate = (sum(rates) / len(rates)) if rates else None   # tok/s JEDNEJ karty (przebieg = jedna karta)
     calib = read_json(root / "calib64.json") or read_json(root / "calib.json")
     if rate is None and calib:
         rate = calib.get("tok_s_per_gpu")
 
-    # pozostala praca w jednostkach "przebieg 64k x tokeny"
+    # pozostala praca: kolejka przebiegow w kolejnosci run_all.sh na N kartach (aktywne przebiegi zajmuja karty do swojego konca)
     runs = plan_runs(root, tokenizers, seeds, extra, skip_extra)
     default_tokens = float(env("E005_TOKENS_PER_RUN", "0") or 0) or None
-    remaining_tok = 0.0
+    pending, busy = [], []
     for r in runs:
         tk = r["tokens"] or default_tokens
-        if tk:
-            remaining_tok += tk * (1 - r["frac"]) * r["weight"]
-    if env("E005_PILOT", "1") == "1" and not (root / "lr.txt").exists() and default_tokens:
-        remaining_tok += 1.5 * default_tokens  # 2 tokenizery x 3 LR x ~0,25 przebiegu
+        if not tk or not rate or r["done"]:
+            continue
+        h = tk * (1 - r["frac"]) * r["weight"] / rate / 3600.0
+        (busy if r["frac"] > 0 else pending).append(h)
+    pilot_h = 0.0
+    if env("E005_PILOT", "1") == "1" and not (root / "lr.txt").exists() and default_tokens and rate:
+        waves = -(-6 // n_gpu)
+        pilot_h = waves * 0.25 * default_tokens / rate / 3600.0  # 6 zadan (2 tokenizery x 3 LR) po ~0,25 przebiegu, ceil(6/N) fal
     overhead_h = float(env("E005_OVERHEAD_H", "0.75")) if phase.get("phase") in (None, "start", "calib", "data") else 0.0
-    remaining_h = (remaining_tok / (rate * n_gpu) / 3600.0 + overhead_h) if rate and remaining_tok else None
+    remaining_h = None
+    if rate and (pending or busy or pilot_h):
+        loads = sorted(busy)[:n_gpu]
+        loads += [0.0] * (n_gpu - len(loads))   # karty zajete biegnacymi przebiegami + wolne
+        span, _ = queue_schedule(pending, n_gpu, [pilot_h + x for x in loads])
+        remaining_h = span + overhead_h
     projected = (elapsed_h + remaining_h) * usd_per_h if remaining_h is not None else None
 
     guard, actions = "ok", []
@@ -173,6 +185,17 @@ def snapshot(root: Path, usd_per_h: float, usd_limit: float, now: float | None =
     if stop:
         guard = guard if guard.startswith("STOP") else "STOP"
 
+    cards = []
+    for g in gpus or [{"gpu": i} for i in range(n_gpu)]:
+        a = next((x for x in active if str(x.get("gpu")) == str(g["gpu"])), None)
+        c = {"gpu": g["gpu"], "util": g.get("util"), "mem_used_mb": g.get("mem_used_mb"), "mem_total_mb": g.get("mem_total_mb"),
+             "temp": g.get("temp"), "power_w": g.get("power_w"), "run": a["run"] if a else None, "step": a["step"] if a else None,
+             "steps": a["steps"] if a else None, "tok_s": a["tok_s"] if a else None, "train_bpb_est": a["train_bpb_est"] if a else None}
+        if a and a["steps"] and a["tok_s"]:
+            c["eta_min"] = round((a["steps"] - a["step"]) * float(env("E005_TOKENS_PER_STEP", "131072")) / a["tok_s"] / 60.0, 1)
+        c["state"] = "pracuje" if a else ("bezczynna" if phase.get("phase") in ("train", "pilot", "pack") else "czeka na dane/kolejke")
+        cards.append(c)
+    busy_utils = [c["util"] for c in cards if c["run"] and c["util"] is not None]
     first = active[0] if active else {}
     eta_h = remaining_h
     st = {
@@ -180,7 +203,8 @@ def snapshot(root: Path, usd_per_h: float, usd_limit: float, now: float | None =
         "phase": phase.get("phase", "start"), "phase_detail": phase.get("detail", ""),
         "tokenizer_seed": first.get("run", ""), "step": first.get("step"), "steps": first.get("steps"),
         "tok_s": first.get("tok_s"), "loss_nats_tok": first.get("loss_nats_tok"), "train_bpb_est": first.get("train_bpb_est"),
-        "active_runs": active,
+        "active_runs": active, "cards": cards, "n_gpu": n_gpu,
+        "gpu_util_busy_mean": round(sum(busy_utils) / len(busy_utils), 1) if busy_utils else None,
         "done_runs": sum(1 for r in runs if r["done"]), "planned_runs": len(runs),
         "eta_h": round(eta_h, 2) if eta_h is not None else None,
         "gpus": gpus, "gpu_util_mean": round(sum(g["util"] for g in gpus) / len(gpus), 1) if gpus else None,

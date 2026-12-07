@@ -14,9 +14,9 @@ MIX = {"pl": 35.0, "en": 28.0, "code": 25.0, "agent": 7.0, "math": 5.0}
 
 @dataclass(frozen=True)
 class ModelShape:
-    d_model: int = 640
-    n_layers: int = 12
-    n_heads: int = 10
+    d_model: int = 512
+    n_layers: int = 8
+    n_heads: int = 8
     d_ff: int = 1792  # SwiGLU: 3 macierze d x d_ff
     vocab: int = 65_536
     ctx: int = 2048
@@ -60,3 +60,19 @@ def run_flops(shape: ModelShape, budget_bytes: float, bpt: dict[str, float], wit
 
 def hours_on_gpu(flops: float, peak_bf16_tflops: float, mfu: float) -> float:
     return flops / (peak_bf16_tflops * 1e12 * mfu) / 3600.0
+
+
+def queue_schedule(durations: list[float], n: int, start_loads: list[float] | None = None) -> tuple[float, list[list[tuple[int, float, float]]]]:
+    """Kolejka zadan na n kartach: zadania w KOLEJNOSCI listy, kazde bierze pierwsza wolna karta (tak dziala `worker` w run_all.sh).
+
+    Zwraca (czas calosci, per karta lista (indeks zadania, start, koniec)). `start_loads` = czas, od ktorego karty sa wolne."""
+    import heapq
+
+    free = [(start_loads[i] if start_loads else 0.0, i) for i in range(n)]
+    heapq.heapify(free)
+    plan: list[list[tuple[int, float, float]]] = [[] for _ in range(n)]
+    for j, d in enumerate(durations):
+        t, i = heapq.heappop(free)
+        plan[i].append((j, t, t + d))
+        heapq.heappush(free, (t + d, i))
+    return max(t for t, _ in free), plan
