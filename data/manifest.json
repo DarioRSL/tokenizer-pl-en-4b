@@ -1,0 +1,546 @@
+{
+  "version": 1,
+  "created": "2026-12-07",
+  "harness_reference": "https://github.com/slayerlabs/tokenizer/blob/main/Arek/Slayer/slayer-v8-64k/code/tokbench.py",
+  "sources": [
+    {
+      "name": "pl_finepdfs_edu",
+      "role": "test",
+      "group": "pl",
+      "repo_id": "HuggingFaceFW/finepdfs-edu",
+      "revision": "9cfabe2127faca99b3d5c4dc6d1fcb397399ebde",
+      "language": "pl",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "data/pol_Latn/train/000_00010.parquet",
+          "size": 911065350,
+          "sha256": "b8619f0977fb7de89bf0fb7997cab9ed7cb6b45ae5ce89c509dc0a216dacc0bd",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 3000,
+        "byte_quota": null,
+        "docs": 3000,
+        "bytes_utf8": 36246478,
+        "row_groups_read": 4,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/pl_finepdfs_edu.txt",
+        "txt_sha256": "a0f7a5326b47b5b5a9393c8b2ec5bfd9b217faf6238bada5a10340509bce2fb7",
+        "txt_bytes": 36249477,
+        "jsonl": "data/raw/test/pl_finepdfs_edu.jsonl",
+        "jsonl_sha256": "0cf8e0607ca43d992314a8d2902b2b93eeb850cbb92b76b509125c7bec0b991e"
+      }
+    },
+    {
+      "name": "pl_fineweb2_late",
+      "role": "test",
+      "group": "pl",
+      "repo_id": "HuggingFaceFW/fineweb-2",
+      "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+      "language": "pl",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "data/pol_Latn/train/001_00004.parquet",
+          "size": 4845459848,
+          "sha256": "7d14096ef58116e6b13378eb5c82b7fff087cb680ad6e965a90b63700fee3309",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 6000,
+        "byte_quota": null,
+        "docs": 6000,
+        "bytes_utf8": 16323129,
+        "row_groups_read": 7,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/pl_fineweb2_late.txt",
+        "txt_sha256": "3a77661dfd67f642c0d4ef463041362568c2ea9e97841f99196f6f4228e5402e",
+        "txt_bytes": 16329117,
+        "jsonl": "data/raw/test/pl_fineweb2_late.jsonl",
+        "jsonl_sha256": "692429613ae4a79f66f96c0b603e2b764ea8da5c63c1bc93e5da3f6036017f64"
+      }
+    },
+    {
+      "name": "pl_wolne_lektury",
+      "role": "test",
+      "group": "pl",
+      "repo_id": "SlayerLab/polish-dynaword",
+      "revision": "cc80dd9ae30203a54cf669f402f25754d964cf3c",
+      "language": "pl",
+      "license": "per-record (public domain, LAL 1.3, CC BY-SA 3.0 PL/3.0/4.0)",
+      "license_source": "karta zbioru: license other, per-record; karta podzbioru wolne_lektury.md",
+      "files": [
+        {
+          "path": "data/wolne_lektury/wolne_lektury.parquet",
+          "size": 114380755,
+          "sha256": "4bf01a7bb9123d477e4b853e88d3f0e6f94f75464ee2281b39a859a8e99bc3de",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 1500,
+        "byte_quota": null,
+        "docs": 1500,
+        "bytes_utf8": 5784719,
+        "row_groups_read": 1,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/pl_wolne_lektury.txt",
+        "txt_sha256": "e0fe4c3dd07f1141ca805a9d85dff349b9b9fc7061316a8b4e73ef07427b786b",
+        "txt_bytes": 5786219,
+        "jsonl": "data/raw/test/pl_wolne_lektury.jsonl",
+        "jsonl_sha256": "1f8e451d3e16d53431f4f08a7bae09580b2cc0a2fda3ba1a147a6a37debc4909"
+      },
+      "license_tally": {
+        "public-domain": 1165,
+        "LAL-1.3": 328,
+        "CC-BY-SA-3.0-PL": 4,
+        "CC-BY-SA-3.0": 3
+      },
+      "license_tally_other_kinds": 0
+    },
+    {
+      "name": "pl_dziennik_ustaw",
+      "role": "test",
+      "group": "pl",
+      "repo_id": "SlayerLab/polish-dynaword",
+      "revision": "cc80dd9ae30203a54cf669f402f25754d964cf3c",
+      "language": "pl",
+      "license": "public-domain (official documents)",
+      "license_source": "karta podzbioru dziennik_ustaw.md (karta glowna: license other, per-record)",
+      "files": [
+        {
+          "path": "data/dziennik_ustaw/dziennik_ustaw.parquet",
+          "size": 313259612,
+          "sha256": "96ae8554974620e6e8c4692acc09d1d80bcb4fc9b96635c3dda43632057d56c0",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 2000,
+        "byte_quota": null,
+        "docs": 2000,
+        "bytes_utf8": 23420930,
+        "row_groups_read": 1,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/pl_dziennik_ustaw.txt",
+        "txt_sha256": "52af32705bf9f95bf16e151209909495616074edf62fd6378aa2739169d56520",
+        "txt_bytes": 23422930,
+        "jsonl": "data/raw/test/pl_dziennik_ustaw.jsonl",
+        "jsonl_sha256": "a034ed88636b3cd0647fbed3adc43c28c991aa550545147865c2f40efc6253cd"
+      },
+      "license_tally": {
+        "public-domain (official documents)": 2000
+      },
+      "license_tally_other_kinds": 0
+    },
+    {
+      "name": "en_fineweb_edu",
+      "role": "test",
+      "group": "en",
+      "repo_id": "HuggingFaceFW/fineweb-edu",
+      "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+      "language": "en",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "sample/100BT/013_00000.parquet",
+          "size": 730198774,
+          "sha256": "5c618a6b5c584d857202542092c45633d8b98c7beeee4f54cad9bdd4c971a3df",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 4000,
+        "byte_quota": null,
+        "docs": 4000,
+        "bytes_utf8": 17752351,
+        "row_groups_read": 5,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/en_fineweb_edu.txt",
+        "txt_sha256": "f67a408656a6249367d55e6b6e1d0d681eadb48a74e83fb3ae050a1ad4be749d",
+        "txt_bytes": 17756351,
+        "jsonl": "data/raw/test/en_fineweb_edu.jsonl",
+        "jsonl_sha256": "5bf04e383b8d145c52d8df3798a72f6cf57e73339719485ba93f3ea063fa1463"
+      }
+    },
+    {
+      "name": "math_finemath",
+      "role": "test",
+      "group": "math",
+      "repo_id": "HuggingFaceTB/finemath",
+      "revision": "e92b25a616738fe95dc186b64dfb19f9c8525594",
+      "language": "en",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "finemath-4plus/train-00010-of-00064.parquet",
+          "size": 285916752,
+          "sha256": "9d9b4481659d3b24cc9913f2025f323bafb0d19c0e2f33f6eeb0fd82a230a018",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 3000,
+        "byte_quota": null,
+        "docs": 3000,
+        "bytes_utf8": 14156274,
+        "row_groups_read": 4,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/math_finemath.txt",
+        "txt_sha256": "67d5d5d02fa47fdcea7ee69fbfd9d89890e375b11f0e638eea102c40c3fc2fdd",
+        "txt_bytes": 14159274,
+        "jsonl": "data/raw/test/math_finemath.jsonl",
+        "jsonl_sha256": "bff7bbae7d464d781d95d3f035c2ce4ff074577bfd9c5a2748483c564edaa707"
+      },
+      "upstream_ref_in_harness": "main",
+      "revision_note": "harness uzywal zmiennej referencji main; tu commit z 2026-12-07"
+    },
+    {
+      "name": "code_python",
+      "role": "test",
+      "group": "code",
+      "repo_id": "codeparrot/codeparrot-clean-valid",
+      "revision": "5b57998a7113db34fe3c7de7d462fc2cfcc356dc",
+      "language": "code(python)",
+      "license": "do sprawdzenia",
+      "license_source": "karta zbioru nie podaje licencji; kazdy plik ma kolumne `license` (licencja repo na GitHubie), rozklad w probce w polu license_tally",
+      "files": [
+        {
+          "path": "default/train/0001.parquet",
+          "size": 35059237,
+          "sha256": "fb46e53d6b7e57647339a95a8497e04afee522d94816406285106934ce2b05f1",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(7), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": 4000,
+        "byte_quota": null,
+        "docs": 4000,
+        "bytes_utf8": 30957020,
+        "row_groups_read": 6,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/test/code_python.txt",
+        "txt_sha256": "ac147bd6be3254bc9f37ad7dbe09359e778c8c5696bd8819098e80a09eaebaec",
+        "txt_bytes": 30957347,
+        "jsonl": "data/raw/test/code_python.jsonl",
+        "jsonl_sha256": "bcfa8171d8c37b8bae1b38efe1dc3ccabe8bed34dd177e26a345e0a455d2c16b"
+      },
+      "upstream_ref_in_harness": "refs/convert/parquet",
+      "revision_note": "harness uzywal zmiennej referencji refs/convert/parquet; tu commit z 2026-12-07",
+      "license_tally": {
+        "mit": 1203,
+        "apache-2.0": 742,
+        "gpl-3.0": 685,
+        "bsd-3-clause": 429,
+        "gpl-2.0": 406,
+        "agpl-3.0": 203,
+        "bsd-2-clause": 122,
+        "lgpl-3.0": 75,
+        "lgpl-2.1": 60,
+        "mpl-2.0": 23,
+        "unlicense": 21,
+        "isc": 14,
+        "cc0-1.0": 9,
+        "epl-1.0": 6,
+        "artistic-2.0": 2
+      },
+      "license_tally_other_kinds": 0
+    },
+    {
+      "name": "train_pl_fineweb2",
+      "role": "train",
+      "group": "pl",
+      "repo_id": "HuggingFaceFW/fineweb-2",
+      "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+      "language": "pl",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "data/pol_Latn/train/000_00000.parquet",
+          "size": 4845749942,
+          "sha256": "a39f0c8fcca883022fcf025944a81a6319c032c857a3410c261cf5386307df63",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 55000000,
+        "docs": 18409,
+        "bytes_utf8": 55000780,
+        "row_groups_read": 19,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/train/train_pl_fineweb2.txt",
+        "txt_sha256": "0bf96f839ef21a70d51c45040a09b5297565d909b2f3939dcaf29239c014a9a4",
+        "txt_bytes": 55019104
+      },
+      "share_pct_of_sample": 18.33
+    },
+    {
+      "name": "train_pl_finepdfs_edu",
+      "role": "train",
+      "group": "pl",
+      "repo_id": "HuggingFaceFW/finepdfs-edu",
+      "revision": "9cfabe2127faca99b3d5c4dc6d1fcb397399ebde",
+      "language": "pl",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "data/pol_Latn/train/000_00000.parquet",
+          "size": 1262763969,
+          "sha256": "6febfdaebe9ca803b9324725610708b27c0478c6e5b24d7467b4cd226039ff6a",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 30000000,
+        "docs": 2699,
+        "bytes_utf8": 30001513,
+        "row_groups_read": 3,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/train/train_pl_finepdfs_edu.txt",
+        "txt_sha256": "8e4fd6ad3c2fd0d73ad6ccae22b14c3f7710620b4ccebd757f46db38e5e80368",
+        "txt_bytes": 30004211
+      },
+      "share_pct_of_sample": 10.0
+    },
+    {
+      "name": "train_pl_wikipedia",
+      "role": "train",
+      "group": "pl",
+      "repo_id": "SlayerLab/polish-dynaword",
+      "revision": "cc80dd9ae30203a54cf669f402f25754d964cf3c",
+      "language": "pl",
+      "license": "CC-BY-SA-3.0, CC-BY-SA-4.0 albo oba, per rekord",
+      "license_source": "karta podzbioru wikipedia.md (karta glowna: license other, per-record)",
+      "files": [
+        {
+          "path": "data/wikipedia/wikipedia.parquet",
+          "size": 1462886095,
+          "sha256": "6fec912de221285b1d3de1e813b66aca9ebfb62782e64a73bf48783e8a013fa9",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 20000000,
+        "docs": 10018,
+        "bytes_utf8": 20001238,
+        "row_groups_read": 6,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/train/train_pl_wikipedia.txt",
+        "txt_sha256": "95dfcc3ce8ef812d226911d9d8e6e1ae79c767d8f0d50048f662cd2241da0ef9",
+        "txt_bytes": 20011256
+      },
+      "share_pct_of_sample": 6.67,
+      "license_tally": {
+        "CC-BY-SA-3.0": 5375,
+        "CC-BY-SA-3.0 AND CC-BY-SA-4.0": 4643
+      },
+      "license_tally_other_kinds": 0
+    },
+    {
+      "name": "train_en_fineweb_edu",
+      "role": "train",
+      "group": "en",
+      "repo_id": "HuggingFaceFW/fineweb-edu",
+      "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+      "language": "en",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "sample/100BT/000_00000.parquet",
+          "size": 2153444469,
+          "sha256": "955ff462f3db09a52a4750e7a69901f89d64e48dfc936de0847c9f234f32b695",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 99000000,
+        "docs": 22256,
+        "bytes_utf8": 99001252,
+        "row_groups_read": 23,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/train/train_en_fineweb_edu.txt",
+        "txt_sha256": "37dd47141b6e0444ba15165dd2cae5cf1a20b88590d0eb566e0ba401db3e24d3",
+        "txt_bytes": 99023508
+      },
+      "share_pct_of_sample": 33.0
+    },
+    {
+      "name": "train_code_python",
+      "role": "train",
+      "group": "code",
+      "repo_id": "codeparrot/codeparrot-clean-train",
+      "revision": "f4f42bf1bad4d0264b6d6ababf95b267ab38b722",
+      "language": "code(python)",
+      "license": "do sprawdzenia",
+      "license_source": "karta zbioru nie podaje licencji; kazdy plik ma kolumne `license` (licencja repo na GitHubie), rozklad w probce w polu license_tally",
+      "files": [
+        {
+          "path": "default/partial-train/0000.parquet",
+          "size": 187416754,
+          "sha256": "6fd640511820bd5625e94a165583f00b68c65a208fa43aea41768385ad41ed94",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 75000000,
+        "docs": 9548,
+        "bytes_utf8": 75005549,
+        "row_groups_read": 15,
+        "dropped_as_in_test_by_hash_or_id": 0
+      },
+      "output": {
+        "txt": "data/raw/train/train_code_python.txt",
+        "txt_sha256": "3354266346514874636ef5ae0ab9ece45b9c807a028e89e12e0d1edba358ead8",
+        "txt_bytes": 75005948
+      },
+      "share_pct_of_sample": 25.0,
+      "revision_note": "refs/convert/parquet przypiete do commitu z 2026-12-07",
+      "license_tally": {
+        "apache-2.0": 2137,
+        "gpl-3.0": 1735,
+        "mit": 1665,
+        "bsd-3-clause": 1555,
+        "gpl-2.0": 905,
+        "agpl-3.0": 863,
+        "lgpl-3.0": 148,
+        "bsd-2-clause": 144,
+        "mpl-2.0": 137,
+        "lgpl-2.1": 128,
+        "unlicense": 89,
+        "cc0-1.0": 13,
+        "epl-1.0": 13,
+        "isc": 12,
+        "artistic-2.0": 4
+      },
+      "license_tally_other_kinds": 0
+    },
+    {
+      "name": "train_math_finemath",
+      "role": "train",
+      "group": "math",
+      "repo_id": "HuggingFaceTB/finemath",
+      "revision": "e92b25a616738fe95dc186b64dfb19f9c8525594",
+      "language": "en",
+      "license": "odc-by",
+      "license_source": "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia",
+      "files": [
+        {
+          "path": "finemath-4plus/train-00000-of-00064.parquet",
+          "size": 286267316,
+          "sha256": "5d0b26114b4cf309c82a4ba8f6f45857480b27812e23a46b61b45e8bbed61fe5",
+          "sha256_kind": "metadane LFS z Hub (nie liczone lokalnie, plik czytany strumieniowo)"
+        }
+      ],
+      "selection": {
+        "procedure": "row groups tasowane random.Random(11), paczki po 200, filtr 200 < znaki < 60000",
+        "n_docs_target": null,
+        "byte_quota": 21000000,
+        "docs": 4340,
+        "bytes_utf8": 21000391,
+        "row_groups_read": 5,
+        "dropped_as_in_test_by_hash_or_id": 2
+      },
+      "output": {
+        "txt": "data/raw/train/train_math_finemath.txt",
+        "txt_sha256": "bf0f6786798d2c4e50a794b82d6e0f9e0f0fa1060769f9d2cda3430b086b84ea",
+        "txt_bytes": 21004731
+      },
+      "share_pct_of_sample": 7.0
+    }
+  ],
+  "train_mix": {
+    "bytes_total": 300010723,
+    "bytes_by_group": {
+      "pl": 105003531,
+      "en": 99001252,
+      "code": 75005549,
+      "math": 21000391
+    },
+    "share_pct_by_group": {
+      "pl": 35.0,
+      "en": 33.0,
+      "code": 25.0,
+      "math": 7.0
+    },
+    "target_pct": {
+      "pl": 35,
+      "en": 33,
+      "code": 25,
+      "math": 7
+    }
+  },
+  "disjointness": {
+    "method": "sha256 tekstu dokumentu (UTF-8) i identyfikatory zrodlowe (id, hash, url, repo+sciezka) w obrebie tego samego zbioru HF",
+    "test_docs": 23500,
+    "train_docs": 67270,
+    "shared_text_sha256": 0,
+    "shared_ids": 0,
+    "shared_ids_by_key": {},
+    "same_file_test_and_train": [],
+    "train_docs_dropped_as_in_test": 2,
+    "disjoint": true
+  },
+  "excluded_from_training": [
+    "pl_finepdfs_edu",
+    "pl_fineweb2_late",
+    "pl_wolne_lektury",
+    "pl_dziennik_ustaw",
+    "en_fineweb_edu",
+    "math_finemath",
+    "code_python"
+  ],
+  "notes": [
+    "Surowe dane w data/raw/ (poza gitem). W gicie tylko ten manifest.",
+    "sha256 plikow zrodlowych pochodzi z metadanych Hub (LFS), nie z lokalnego pobrania.",
+    "Licencja 'do sprawdzenia' = karta zbioru jej nie podaje."
+  ]
+}

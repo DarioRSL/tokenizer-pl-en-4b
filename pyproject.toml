@@ -20,6 +20,7 @@ tokenizer-train = "tokenizer_lab.train:main"
 tokenizer-eval = "tokenizer_lab.evaluate:main"
 tokenizer-weighted = "tokenizer_lab.weighted:main"
 tokenizer-family-cost = "tokenizer_lab.family_cost:main"
+tokenizer-fetch-data = "tokenizer_lab.fetch_data:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
