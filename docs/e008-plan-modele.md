@@ -1,6 +1,6 @@
 # E-008: kontrola skali (30M -> 125M) kosztu superwordow w BPB
 
-Status: SZKIC (kod gotowy i przetestowany bez GPU; zadna instancja nie byla startowana). Wzorzec: E-007 (`docs/e007-plan-modele.md`, `docs/wyniki/e007-wyniki.md`).
+Status: WYKONANY 2026-12-08/09 (wyniki: `docs/wyniki/e008-wyniki.md`; zmiany wzgledem planu: sekcja na koncu). Tresc ponizej to plan sprzed przebiegu. Wzorzec: E-007 (`docs/e007-plan-modele.md`, `docs/wyniki/e007-wyniki.md`).
 
 ## Pytanie
 E-007 na modelu 30M (cialo; 64M razem z embeddingami): P42ns (bez superwordow) bije P42 (z superwordami) o ok. 2,2% BPB przy rownych krokach (czysty efekt tokenizera) i 3,9% przy rownych bajtach.
@@ -89,3 +89,10 @@ E005_TAG=e008 E005_WATCH_LOG=artifacts/e008-run/watch.log model_ab/watch.sh <ID>
 Po `NIEDOBOR` w `logs/run_all.log`: skasuj `/workspace/e008/corpus` (jesli powstal) i ponow krok 3 z `E005_BUDGET_BYTES=<pula kodu / 0,25>`.
 Co sprawdzic w pierwszych minutach (`peek.sh`): `calib64.json` (micro_bs 16 oczekiwane, tok/s ok. 105-135 tys., pamiec szczytowa), potem w treningu `grad_norm` i `loss` pierwszych krokow (stabilnosc przy LR 6e-4, bez pilota).
 Analiza po pobraniu wynikow: `python -m model_ab.analyze --results e008/runs --contrasts "P42ns:P42"` (opcjonalnie razem z `e007` tylko jako osobna tabela, NIE w jednej analizie: receptura rozna, `check_recipe` to wykryje).
+
+## Zmiany wzgledem planu (po przebiegu, 2026-12-09)
+- **Budzet korpusu zmniejszony z 4,4e9 do 4,0e9 B** (`E005_BUDGET_BYTES`). Pula kodu po filtrach miala 1 007 664 622 B z wymaganych 1,1e9 (NIEDOBOR, retencja kodu byla niezmierzona w planie).
+  Skutek: P42 7221 krokow (946,5 M tokenow), P42ns 7992 kroki (1047,5 M tokenow) zamiast 7860 i 8722.
+- **Straznik kosztu podniesiony w trakcie z 16 do 20 USD** (limit 30 USD z planu dotyczyl `start_remote.sh`), bo projekcja chwilowo skakala przy spadkach przepustowosci. Koszt E-008 ok. 9,5 USD (2x A100 PCIe 40 GB, 1,313 USD/h), czyli 2 karty zamiast 3-6 z tabeli powyzej.
+- **E-008b (nie w planie):** dodane ramiona v0.1-64k i L_nl na tym samym korpusie i tej samej recepturze w osobnym podzie (ok. 6,4 USD); pierwsza runda zatrzymana przez straznik kosztu (limit 9 USD) i wznowiona z `ckpt.pt` z limitem 12 USD.
+- **Benchmarki zadaniowe (19 zadan)** uruchomione po treningu na podach, fp32; wagi `final.pt` pobrane lokalnie poza gitem. Opis w `docs/wyniki/e008-wyniki.md`.
