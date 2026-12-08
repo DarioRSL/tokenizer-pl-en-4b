@@ -23,8 +23,14 @@ Pelne tabele: `v02-r1-summary.md`, `v02-r2-summary.md`.
 - 128k zagniezdzone, wzgledem v0.1 128k (4.2022): E15C10N10_128k +7.7%, R_128k +7.0%, L_strict_128k +6.4%.
   PL nadal -4.5% (128k vs 128k).
 
-## Otwarte
+## Runda 3 (10 wariantow, baza L = E15C10N10)
 
-- Scisly filtr z dozwolonymi czystymi ciagami nowych linii (runda 3).
-- Odzyskanie PL przez wiekszy udzial PL w czesci bazowej (runda 3).
+- L odtworzony bit w bit (sha 739f4c43).
+- Filtr `nlruns` (zakaz wciec, 2+ spacji i nowej linii z tekstem; czyste ciagi nowych linii dozwolone)
+  kosztuje tylko 0.08% (L_nl 4.1125 wobec 4.1156), zamiast 1.1% dla litery zasady.
+- Wiekszy udzial PL to gra o sumie zerowej: PL45 (PL 29% miksu) odzyskuje 2.4 pp na PL za -0.6% sredniej,
+  PL50 (32.5%) prawie zeruje regres PL (-1.4%) za -1.3% sredniej. Pula PL (350 MB) ogranicza do 35% miksu.
+- 128k: L_nl_128k 4.5215, +7.6% wzgledem v0.1 128k; PL wzgledem v0.1 64k +4.5%.
+
+## Otwarte
 - Konflikt kompresja vs jakosc modelu (E-005: bez superwordow model o 4% lepszy BPB).
