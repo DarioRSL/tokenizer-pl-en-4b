@@ -32,5 +32,22 @@ Pelne tabele: `v02-r1-summary.md`, `v02-r2-summary.md`.
   PL50 (32.5%) prawie zeruje regres PL (-1.4%) za -1.3% sredniej. Pula PL (350 MB) ogranicza do 35% miksu.
 - 128k: L_nl_128k 4.5215, +7.6% wzgledem v0.1 128k; PL wzgledem v0.1 64k +4.5%.
 
+## Runda 4 (7 wariantow, rodzina kandydatow)
+
+- L_nl i L_nl_128k odtworzone bit w bit (2bd3fd60, 49975b80).
+- Rodzina L_nl: 64k 4.1125, 96k 4.3553, 128k 4.5215 (wzgledem v0.1 64k: +6.7%, +13.0%, +17.3%).
+- PL40 (PL 26% miksu): PL -4.0% zamiast -5.2% za -0.3% sredniej; przy 128k -0.3% sredniej, PL +5.6% wzgledem v0.1 64k.
+- Wiecej superwordow (3/8) przy 128k nic nie daje (-0.04%); przy 64k +0.13%.
+
+## Kandydaci na czwartek
+
+| kandydat | wynik 7 osi | uwagi |
+|---|---:|---|
+| L_nl_128k | 4.5215 | najlepsza srednia; spelnia limit 8 i zakaz wciec/2+ spacji, czyste ciagi nowych linii dozwolone |
+| L_nl_PL40_128k | 4.5094 | -0.27% sredniej, PL +1.0 pp lepiej |
+| L_nl (64k) | 4.1125 | wariant 64k tej samej rodziny |
+
+Wszystkie: bramki a-f OK, B1 0, B2 0, superwordy >8 tokenow bazy 0.
+
 ## Otwarte
 - Konflikt kompresja vs jakosc modelu (E-005: bez superwordow model o 4% lepszy BPB).
