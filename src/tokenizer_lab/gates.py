@@ -14,9 +14,10 @@ chyba ze --strict-nfd).
      UTF-8 (czesc znaku wielobajtowego) nie sa tekstem, wiec sprawdzamy je tylko na poziomie
      scalen (`model.tokenize` na jednym kawalku) i raportujemy OSOBNO (nie powoduja porazki);
   c. wstrzykniecie: tekst z dokladnymi napisami tokenow specjalnych, kodowany w trybie
-     niezaufanym (encode_special_tokens=True), nie moze dac zadnego ID specjalnego. Kontrola
-     pozytywna: w trybie domyslnym te same napisy MAJA dac ID specjalne (inaczej test nic nie
-     sprawdza). Ostrzezenie: zwykle tokeny zawierajace pelny napis specjalny;
+     niezaufanym (encode_special_tokens=True), nie moze dac zadnego ID specjalnego ORAZ surowe
+     encode() (tryb domyslny) tez nie moze, chyba ze artefakt utrwala bezpieczne kodowanie
+     (tokenizer_config.json split_special_tokens + special_tokens_policy.json, harden.py).
+     Samo sprawdzenie trybu bezpiecznego to za malo: ustawia go bramka, nie artefakt. Ostrzezenie: zwykle tokeny zawierajace pelny napis specjalny;
   d. mnoznik NFD na polskim: tokeny(NFD) / tokeny(NFC) na tekscie PL;
   e. najdluzszy token w bajtach;
   f. czy pre-tokenizer to pojedynczy Split z regexem (ksztalt wyrazalny w llama.cpp) - tylko raport.
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from tokenizers import Tokenizer
 
+from . import harden
 from .evaluate import bytes_to_unicode, read_docs, special_ids
 
 _U2B = {v: k for k, v in bytes_to_unicode().items()}
@@ -196,7 +198,7 @@ def gate_unreachable(tok: Tokenizer) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def gate_injection(tok: Tokenizer) -> dict:
+def gate_injection(tok: Tokenizer, hardened: bool = False) -> dict:
     dec = tok.get_added_tokens_decoder()
     specials = {i: t.content for i, t in dec.items() if t.special}
     if not specials:
@@ -211,7 +213,7 @@ def gate_injection(tok: Tokenizer) -> dict:
     prev = tok.encode_special_tokens
     try:
         tok.encode_special_tokens = False
-        default_hits = sum(1 for t in texts[:60] if ids_set & set(tok.encode(t).ids))
+        default_hits = sum(1 for t in texts if ids_set & set(tok.encode(t).ids))
         tok.encode_special_tokens = True
         safe_hits = 0
         safe_roundtrip_bad = 0
@@ -245,7 +247,11 @@ def gate_injection(tok: Tokenizer) -> dict:
         "control_ok": default_hits > 0,
         "examples_hits": examples,
         "regular_tokens_containing_special_text": len(containing),
-        "pass": safe_hits == 0 and safe_roundtrip_bad == 0 and default_hits > 0,
+        # d4: surowe encode() tekstu z literalem tokenu specjalnego nie moze dawac ID specjalnego,
+        # chyba ze artefakt utrwala bezpieczne kodowanie (tokenizer_config.json + polityka, patrz harden.py).
+        "default_mode_injects": default_hits > 0,
+        "hardened_artifact": hardened,
+        "pass": safe_hits == 0 and safe_roundtrip_bad == 0 and (default_hits == 0 or hardened),
     }
 
 
@@ -358,7 +364,7 @@ def run_gates(
         "max_id": ids[-1] if ids else None,
         "a_roundtrip": gate_roundtrip(tok, fuzz_n, seed, test_files, max_docs),
         "b_unreachable": gate_unreachable(tok),
-        "c_injection": gate_injection(tok),
+        "c_injection": gate_injection(tok, hardened=harden.is_hardened(tokenizer_path.parent)),
         "d_nfd": gate_nfd(tok, pl_files, nfd_mb, nfd_threshold),
         "e_longest": gate_longest(tok),
         "f_pretokenizer": gate_pretokenizer(tok),

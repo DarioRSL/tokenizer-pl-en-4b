@@ -9,7 +9,7 @@ import pytest
 from tokenizers import Tokenizer
 
 from test_superbpe import make_text
-from tokenizer_lab import gates, superbpe, train
+from tokenizer_lab import gates, harden, superbpe, train
 
 
 @pytest.fixture(scope="module")
@@ -22,6 +22,14 @@ def good(tmp_path_factory) -> Path:
     out = d / "tok"
     assert superbpe.main(["--input", str(corpus), "--special-tokens", str(spec), "--output", str(out),
                           "--base-vocab", "330", "--total-vocab", "700"]) == 0
+    return out / "tokenizer.json"
+
+
+@pytest.fixture(scope="module")
+def good_hard(good, tmp_path_factory) -> Path:
+    """Ten sam tokenizer co `good`, utwardzony (polityka bezpiecznego kodowania obok pliku)."""
+    out = tmp_path_factory.mktemp("gates_hard")
+    harden.harden(good.parent, out)
     return out / "tokenizer.json"
 
 
@@ -47,7 +55,8 @@ def test_fuzz_deterministyczny_bez_surogatow():
     assert any("\r\n" in s for s in a) and any("́" in s for s in a)
 
 
-def test_dobry_tokenizer_przechodzi_bramki(good, tmp_path):
+def test_dobry_tokenizer_przechodzi_bramki(good_hard, tmp_path):
+    good = good_hard
     pl = tmp_path / "pl.txt"
     pl.write_text("Zażółć gęślą jaźń. Łódź i świat.\n" * 50, encoding="utf-8")
     code, res = run(good, tmp_path, pl=[str(pl)])
@@ -62,7 +71,8 @@ def test_dobry_tokenizer_przechodzi_bramki(good, tmp_path):
     assert "lookahead" in res["f_pretokenizer"]["regex_features"]
 
 
-def test_zestawy_testowe_w_bramce_a(good, tmp_path):
+def test_zestawy_testowe_w_bramce_a(good_hard, tmp_path):
+    good = good_hard
     docs = tmp_path / "t.jsonl"
     docs.write_text("\n".join(json.dumps({"text": t}) for t in ["Ala ma kota.", "def f():\n    pass\n", "zażółć"]))
     out = tmp_path / "g.json"
@@ -102,11 +112,40 @@ def test_brak_tokenow_specjalnych_to_porazka_c(tmp_path, corpus_file):
     assert code == 1 and not res["c_injection"]["pass"]
 
 
-def test_zwykly_token_z_napisem_specjalnym_jest_ostrzezeniem(good, tmp_path):
+def test_c_surowy_encode_wstrzykuje_bez_utwardzenia(good, tmp_path):
+    """d4: bramka c nie moze przejsc tylko dlatego, ze sama wlacza tryb bezpieczny."""
+    code, res = run(good, tmp_path)
+    c = res["c_injection"]
+    assert c["safe_mode_hits"] == 0 and c["default_mode_injects"] and not c["hardened_artifact"]
+    assert not c["pass"] and code == 1 and not res["hard_gates_pass"]
+
+
+def test_c_przechodzi_po_utwardzeniu(good_hard, tmp_path):
+    code, res = run(good_hard, tmp_path)
+    c = res["c_injection"]
+    assert c["hardened_artifact"] and c["pass"]
+
+
+def test_c_niepelne_utwardzenie_to_porazka(good, good_hard, tmp_path):
+    d = tmp_path / "half"
+    d.mkdir()
+    (d / "tokenizer.json").write_bytes(good.read_bytes())
+    (d / "tokenizer_config.json").write_text('{"split_special_tokens": true}')  # bez polityki
+    code, res = run(d / "tokenizer.json", tmp_path)
+    assert not res["c_injection"]["pass"]
+
+
+def test_zwykly_token_z_napisem_specjalnym_jest_ostrzezeniem(good_hard, tmp_path):
     def add(j):
         j["model"]["vocab"]["<|im_start|>x"] = 9997
 
-    code, res = run(edit(good, tmp_path, add), tmp_path)
+    # katalog z polityka musi towarzyszyc edytowanemu plikowi
+    d = tmp_path / "e"
+    d.mkdir()
+    harden.harden(good_hard.parent, d / "h")
+    ed = edit(good_hard, tmp_path, add)
+    (d / "h" / "tokenizer.json").write_bytes(ed.read_bytes())
+    code, res = run(d / "h" / "tokenizer.json", tmp_path)
     assert res["c_injection"]["regular_tokens_containing_special_text"] >= 1
     assert res["c_injection"]["pass"]  # sam napis nie daje ID specjalnego w trybie bezpiecznym
 

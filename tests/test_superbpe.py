@@ -362,7 +362,11 @@ def test_osie_ablacji_buduja_sie_i_przechodza_bramki(tmp_path, corpus_pl_file, s
     assert sb.main(["--input", str(corpus_pl_file), "--special-tokens", str(special_file), "--output", str(out),
                     "--base-vocab", "330", "--total-vocab", "700", "--scope", scope, "--digits", digits,
                     "--stage2-sample-every", str(every)]) == 0
-    res = gates.run_gates(out / "tokenizer.json", fuzz_n=1500)
+    from tokenizer_lab import harden
+
+    hd = out.with_name(out.name + "_hard")
+    harden.harden(out, hd)
+    res = gates.run_gates(hd / "tokenizer.json", fuzz_n=1500)
     assert res["hard_gates_pass"], res
     tok = Tokenizer.from_file(str(out / "tokenizer.json"))
     cfg = json.loads((out / "config.json").read_text())
@@ -428,7 +432,11 @@ def test_nl_indent_hf_i_regex_tna_tak_samo():
 def check_variant(out: Path, scope: str, nl_indent: bool) -> dict:
     from tokenizer_lab import gates
 
-    res = gates.run_gates(out / "tokenizer.json", fuzz_n=1500)
+    from tokenizer_lab import harden
+
+    hd = out.with_name(out.name + "_hard")
+    harden.harden(out, hd)
+    res = gates.run_gates(hd / "tokenizer.json", fuzz_n=1500)
     assert res["hard_gates_pass"], res
     tok = Tokenizer.from_file(str(out / "tokenizer.json"))
     cfg = json.loads((out / "config.json").read_text())

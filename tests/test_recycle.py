@@ -105,7 +105,11 @@ def test_rownowaznosc_z_koderem_referencyjnym(rec):
 
 
 def test_bramki_po_recyklingu(rec):
-    res = run_gates(rec / "tokenizer.json", fuzz_n=2000)
+    from tokenizer_lab import harden
+
+    hd = rec.with_name(rec.name + "_hard")
+    harden.harden(rec, hd)
+    res = run_gates(hd / "tokenizer.json", fuzz_n=2000)
     assert res["hard_gates_pass"], res
     assert res["b_unreachable"]["unreachable_text"] == 0
 
