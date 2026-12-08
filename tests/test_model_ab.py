@@ -373,3 +373,144 @@ def test_status_per_card_and_queue_projection(tmp_path, monkeypatch):
     # dwie karty pracuja rownolegle: ETA = najdluzszy przebieg, nie suma
     one_run_h = 360e6 / 100_000 / 3600
     assert st["eta_h"] < one_run_h and st["eta_h"] > 0.5 * one_run_h
+
+
+# --- E-007: ramiona dowolne, kontrola rownych krokow, analiza ---------------------------------------------------------
+
+def test_eqsteps_pairs_parse_and_names():
+    from model_ab import arms as AR
+
+    assert AR.parse_eqsteps("") == []
+    assert AR.parse_eqsteps("nos:sup, b-nos:b") == [("nos", "sup"), ("b-nos", "b")]
+    assert AR.eq_name("nos") == "nos-eqsteps" and AR.is_eq("nos-eqsteps") and AR.base_arm("nos-eqsteps") == "nos"
+    for bad in ("nos", "nos:", ":sup", "a:a", "a:b:c", "a:b a:c"):
+        with pytest.raises(ValueError):
+            AR.parse_eqsteps(bad)
+
+
+def test_train_steps_cap_from_partner_and_guard(tmp_path):
+    from model_ab import arms as T   # czysta logika, bez torcha
+
+    tps = 131072
+    d = tmp_path / "partner"
+    d.mkdir()
+    (d / "meta.json").write_text(json.dumps({"train_tokens": 2457 * tps + 5}))
+    (d / "meta.json").write_text(json.dumps({"train_tokens": 2457 * tps + 5, "shards": {"a": {"tokens": 1000 * tps}, "b": {"tokens": 1457 * tps + 5}}}))
+    assert T.steps_cap(0, str(d), tps) == 2457            # tyle krokow co partner (ucina niepelny krok)
+    assert T.steps_cap(0, str(d), tps, ["a"]) == 999      # z --max-shards: tokeny partnera tylko z czytanych shardow
+    assert T.steps_cap(100, "", tps) == 100 and T.steps_cap(0, "", tps) == 0
+    with pytest.raises(SystemExit):
+        T.steps_cap(5, str(d), tps)                        # jedno albo drugie
+    assert T.apply_steps_cap(2748, 2457) == 2457 and T.apply_steps_cap(2748, 0) == 2748
+    with pytest.raises(SystemExit):
+        T.apply_steps_cap(2400, 2457)                      # ramie z MNIEJSZA liczba krokow nie ma kontroli rownych krokow
+
+
+def _fake_run(root: Path, name: str, seed: int, steps: int, bpb: dict[str, float], control: dict | None = None, shards: str = "A",
+              lr: float = 1e-3) -> None:
+    """Syntetyczny przebieg: 4 domeny + agent, po 6 dokumentow po 100 bajtow; bity = bpb * bajty."""
+    out = root / name / f"s{seed}"
+    out.mkdir(parents=True)
+    docs, per_dom = [], {}
+    for dom, v in bpb.items():
+        per_dom[dom] = {"docs": 6, "bytes": 600, "tokens": 150, "bpb": v}
+        for i in range(6):
+            docs.append({"domain": dom, "id": f"{dom}{i}", "bits": v * 100 * (1 + 0.01 * (i - 2.5)), "bytes": 100})
+    (out / "per_doc.jsonl").write_text("\n".join(json.dumps(d) for d in docs) + "\n")
+    w = sum(bpb[d] for d in ("pl", "en", "code", "math")) / 4
+    (out / "results.json").write_text(json.dumps({
+        "name": name, "seed": seed, "steps": steps, "tokens_per_step": 1000, "tokens_total": steps * 1000, "bytes_per_token_train": 4.0,
+        "bytes_consumed_sha256": shards, "config": {"vocab": 64, "d_model": 8}, "control": control,
+        "args": {"lr": lr, "tokens_per_step": 1000, "ctx": 16}, "eval_per_domain": per_dom, "per_domain_bpb": bpb,
+        "weighted_bpb_publiczne_rowne": w}))
+
+
+def _bpb(delta: float) -> dict[str, float]:
+    return {"pl": 1.40 + delta, "en": 1.40 + delta, "code": 0.90 + delta, "math": 1.30 + delta, "agent": 0.6 + delta}
+
+
+def test_analyze_eqsteps_decomposition_and_checks(tmp_path, capsys):
+    from model_ab import analyze as AN
+
+    runs_dir = tmp_path / "runs"
+    for s in (1, 2, 3):
+        _fake_run(runs_dir, "sup", s, 100, _bpb(0.05 + 0.001 * s))                       # z superslowami, 100 krokow
+        _fake_run(runs_dir, "nos", s, 112, _bpb(0.00 + 0.001 * s))                       # bez superslow, rowne bajty = 112 krokow
+        _fake_run(runs_dir, "nos-eqsteps", s, 100, _bpb(0.03 + 0.001 * s),               # to samo ramie, 100 krokow
+                  control={"type": "equal_steps", "partner": "sup", "steps_cap": 100})
+    runs = AN.load(runs_dir)
+    assert AN.check_equal_bytes(runs) == [] and AN.check_recipe(runs) == [] and AN.check_eqsteps(runs) == []
+    # kontrola rownych krokow nie wchodzi do rownosci bajtow, ale zla liczba krokow jest wylapana
+    bad = tmp_path / "bad"
+    _fake_run(bad, "sup", 1, 100, _bpb(0.05))
+    _fake_run(bad, "nos-eqsteps", 1, 99, _bpb(0.03), control={"type": "equal_steps", "partner": "sup", "steps_cap": 99}, shards="B")
+    rb = AN.load(bad)
+    assert AN.check_equal_bytes(rb) == [] and any("99 krokow" in p for p in AN.check_eqsteps(rb))
+    # rozne shardy w przebiegach rownych bajtow = naruszenie
+    _fake_run(bad, "other", 1, 100, _bpb(0.0), shards="C")
+    assert AN.check_equal_bytes(AN.load(bad))
+    # rozna receptura (LR) przy ponownym uzyciu = naruszenie
+    _fake_run(bad, "lr2", 1, 100, _bpb(0.0), lr=2e-3)
+    assert any("lr" in p for p in AN.check_recipe(AN.load(bad)))
+    # tabela: PL pierwsze, wiersze wg PL rosnaco, kroki i tokeny na ramie
+    t = AN.arm_table(runs)
+    assert t[0].split("|")[7].strip() == "PL" and "kroki" in t[0] and "tokeny trenowane" in t[0]
+    assert t[2].split("|")[1].strip() == "nos" and t[-1].split("|")[1].strip() == "sup"
+    assert "rowne kroki" in "\n".join(t) and "| 112 |" in "\n".join(t)
+    # rozklad konfundu: lacznie = rowne kroki + efekt krokow (addytywnie w srednich BPB)
+    c_tot, c_eq, c_data = (AN.contrast(runs, a, b, 200) for a, b in (("nos", "sup"), ("nos-eqsteps", "sup"), ("nos", "nos-eqsteps")))
+    assert c_tot["diff_bpb_a_minus_b"] == pytest.approx(c_eq["diff_bpb_a_minus_b"] + c_data["diff_bpb_a_minus_b"])
+    assert c_tot["diff_bpb_a_minus_b"] == pytest.approx(-0.05) and c_eq["diff_bpb_a_minus_b"] == pytest.approx(-0.02)
+    assert c_eq["per_domain"]["pl"]["diff"] == pytest.approx(-0.02)
+    # CLI: ponowne uzycie z drugiego katalogu + rename + include
+    import sys as _sys
+    old = _sys.argv
+    other = tmp_path / "e005"
+    for s in (1, 2, 3):
+        _fake_run(other, "ours-def64", s, 100, _bpb(0.05 + 0.001 * s))
+    _sys.argv = ["analyze", "--results", str(tmp_path / "runs"), "--results", str(other), "--include", "ours-def64 nos nos-eqsteps",
+                 "--rename", "ours-def64=sup", "--contrasts", "nos:sup nos-eqsteps:sup", "--boot", "100", "--out-json", str(tmp_path / "o.json")]
+    try:
+        AN.main()
+    finally:
+        _sys.argv = old
+    out = capsys.readouterr().out
+    assert "Rozklad konfundu krokow: nos" in out and "NARUSZENIE" not in out and "efekt dodatkowych krokow" in out
+    assert json.loads((tmp_path / "o.json").read_text())["eqsteps_problems"] == []
+
+
+def test_status_plan_runs_includes_eqsteps_last(tmp_path):
+    from model_ab import status as S
+
+    for t in ("sup", "nos"):
+        (tmp_path / "tok" / t).mkdir(parents=True)
+    (tmp_path / "tok/sup/meta.json").write_text(json.dumps({"train_tokens": 300}))
+    (tmp_path / "tok/nos/meta.json").write_text(json.dumps({"train_tokens": 340}))
+    runs = S.plan_runs(tmp_path, ["sup", "nos"], [1, 2], [], False, [("nos", "sup")])
+    assert [(r["tokenizer"], r["seed"]) for r in runs] == [("sup", 1), ("nos", 1), ("sup", 2), ("nos", 2), ("nos-eqsteps", 1), ("nos-eqsteps", 2)]
+    assert [r["tokens"] for r in runs if r["tokenizer"] == "nos-eqsteps"] == [300, 300]   # tokenow tyle co partner
+
+
+def test_shell_scripts_parse_and_eqsteps_validated():
+    import subprocess
+
+    for sh in ("run_all.sh", "start_remote.sh", "pack_launch_e007.sh", "peek.sh"):
+        assert subprocess.run(["bash", "-n", str(ROOT / "model_ab" / sh)]).returncode == 0, sh
+    # pack_launch_e007 odrzuca zla nazwe ramienia przed jakakolwiek praca
+    env = {**os.environ, "ARMS": "bad-eqsteps=/nonexistent", "MANIFESTS": "/nonexistent"}
+    r = subprocess.run(["bash", str(ROOT / "model_ab/pack_launch_e007.sh")], env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "zla nazwa ramienia" in r.stdout
+
+
+def test_corpus_manifest_reuse_check(tmp_path):
+    from model_ab import analyze as AN
+
+    def man(name, sha, rev="r1"):
+        p = tmp_path / name
+        p.write_text(json.dumps({"seed": 7, "resolved_revisions": {"x": rev}, "eval": {"pl": {"bytes": 1}},
+                                 "shards": [{"id": "shard-00000", "bytes": 10, "sha256": sha}]}))
+        return str(p)
+
+    a, b = man("a.json", "aa"), man("b.json", "aa")
+    assert AN.check_corpus_manifests([a, b]) == []
+    assert AN.check_corpus_manifests([a, man("c.json", "bb")]) and AN.check_corpus_manifests([a, man("d.json", "aa", "r2")])

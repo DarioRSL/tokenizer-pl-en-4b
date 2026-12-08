@@ -15,6 +15,10 @@
 #   E005_ACK_TIMEOUT_MIN (120)    E005_PHASE (calib|all|data|pilot|train|pack)    E005_PEAK_TFLOPS (szczyt bf16 GPU do MFU w calib)
 #   E005_USD_PER_H (znany $/h CALEJ instancji, WYMAGANE do straznika)  E005_USD_LIMIT (30)  E005_BUDGET_GB (1.5)
 #   E005_PILOT (auto = pilot, gdy kart >= 3; 1 = zawsze; 0 = LR 1e-3 bez pilota)
+#   E005_EQSTEPS ("X:P Y:Q": KONTROLA ROWNYCH KROKOW; ramie X trenowane tyle krokow, ile ma partner P, jako przebieg `X-eqsteps` na tokenizacji X;
+#      X i P musza byc w E005_TOKENIZERS albo E005_REF_TOKENIZERS, X ma miec WIECEJ krokow niz P; kolejka: najpierw rowne bajty, kontrole na koncu)
+#   E005_REF_TOKENIZERS (ramiona tylko TOKENIZOWANE, nie trenowane w rownych bajtach: ich przebiegi bierzemy z wczesniejszego eksperymentu; potrzebne jako X/P w EQSTEPS)
+#   E005_CONTRASTS ("a:b c:d": kontrasty glowne dla analyze.py; domyslnie zestaw E-005)
 #   E005_START_EPOCH (opcjonalnie: czas startu instancji z vastai, domyslnie pierwsze uruchomienie tego skryptu)
 # Obserwowalnosc: $ROOT/status.json (co minute, model_ab/status.py), $ROOT/phase.json, logi w $ROOT/logs/*.log.
 # Straznik kosztu (status.py): plik $ROOT/SKIP_EXTRA (bez 128k) i $ROOT/STOP (train.py zapisuje ckpt i konczy; nowe przebiegi nie startuja).
@@ -28,6 +32,7 @@ ROOT="${E005_ROOT:-/workspace/e005}"
 SEEDS="${E005_SEEDS:-1 2 3}"
 TOKENIZERS="${E005_TOKENIZERS:-ours-def64 ania-tok64k slayer-v8 ours-nosuper64}"
 EXTRA="${E005_EXTRA_TOKENIZERS:-}"
+REF="${E005_REF_TOKENIZERS:-}"
 SPEC="${E005_SPEC:-$BUNDLE/model_ab/data_spec.json}"
 MAXSH="${E005_MAX_SHARDS:-0}"
 PHASE="${E005_PHASE:-all}"
@@ -45,6 +50,9 @@ NGPU=$(nvidia-smi -L 2>/dev/null | wc -l | tr -d ' ')
 [ "$NGPU" -ge 1 ] || { say "brak GPU (nvidia-smi)"; exit 1; }
 GPU_MEM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
 PILOT="${E005_PILOT:-auto}"; [ "$PILOT" = "auto" ] && { [ "$NGPU" -ge 3 ] && PILOT=1 || PILOT=0; }   # pilot = 6 zadan po 1/4 przebiegu: tani od 3 kart
+if [ "$PILOT" = "1" ] && [ ! -f "$ROOT/lr.txt" ] && [[ " $TOKENIZERS $REF " != *" ours-def64 "* || " $TOKENIZERS $REF " != *" ania-tok64k "* ]]; then
+  say "pilot LR jest zaszyty na ramionach ours-def64 i ania-tok64k, ktorych nie ma w tej liscie: ustaw E005_PILOT=0 (LR 1e-3 jak w E-005) albo wpisz LR do \$ROOT/lr.txt. Przerywam przed platna praca."; exit 1
+fi
 export E005_PILOT="$PILOT" E005_NGPU="$NGPU" E005_TOKENIZERS="$TOKENIZERS" E005_EXTRA_TOKENIZERS="$EXTRA" E005_SEEDS="$SEEDS"
 stopped() { [ -f "$ROOT/STOP" ]; }
 # demon statusu i straznika kosztu (jedna instancja na pod)
@@ -55,6 +63,13 @@ elif [ -z "${E005_USD_PER_H:-}" ]; then
   say "BRAK E005_USD_PER_H: straznik kosztu i status.json wylaczone. Przerywam (platna praca bez straznika jest zabroniona)."; exit 1
 fi
 
+for pair in ${E005_EQSTEPS:-}; do   # walidacja par X:P przed jakakolwiek platna praca
+  x="${pair%%:*}"; p="${pair#*:}"
+  ALLT=" $TOKENIZERS $REF "
+  [[ "$pair" == *:* && -n "$x" && -n "$p" && "$x" != "$p" && "$ALLT" == *" $x "* && "$ALLT" == *" $p "* ]] \
+    || { say "zla para E005_EQSTEPS '$pair' (X:P, oba w E005_TOKENIZERS lub E005_REF_TOKENIZERS)"; exit 1; }
+done
+export E005_EQSTEPS="${E005_EQSTEPS:-}"
 say "GPU: $NGPU x ${GPU_MEM_MB} MB, pilot=$PILOT; bundle=$BUNDLE root=$ROOT"
 
 # --- preflight samozniszczenia: ma zawiesc TERAZ, nie po macierzy (wtedy instancja liczylaby oplate) ----------
@@ -85,7 +100,7 @@ data_phase() {
   fi
   say "tokenizacja (rownolegle po tokenizerach, kontrola decode(encode(x))==x co 50. dokument)"
   local pids=() prc=0 pid
-  for t in $TOKENIZERS $EXTRA; do
+  for t in $TOKENIZERS $EXTRA $REF; do
     [ -f "$ROOT/tok/$t/meta.json" ] && continue
     ( python -m model_ab.prepare_tokens --tokenizer "$BUNDLE/tokenizers/$t.json" --corpus "$ROOT/corpus" --out "$ROOT/tok/$t" 2>&1 | tee -a "$ROOT/logs/prep-$t.log" ) &
     pids+=($!)
@@ -93,7 +108,7 @@ data_phase() {
   for pid in "${pids[@]}"; do wait "$pid" || prc=1; done   # nie goly `wait`: nie moze zjesc procesu kalibracji
   [ "$prc" = 0 ] || { say "tokenizacja nieudana (patrz logs/prep-*.log)"; return 1; }
   # rownosc bajtow miedzy tokenizerami musi byc z konstrukcji: te same bajty treningu i evalu
-  python - "$ROOT" $TOKENIZERS $EXTRA <<'PY'
+  python - "$ROOT" $TOKENIZERS $EXTRA $REF <<'PY'
 import json, sys
 root, names = sys.argv[1], sys.argv[2:]
 m = {n: json.load(open(f"{root}/tok/{n}/meta.json")) for n in names}
@@ -103,6 +118,12 @@ assert len(set(tb.values())) == 1, f"rozne bajty treningu: {tb}"
 assert all(e == next(iter(eb.values())) for e in eb.values()), f"rozne bajty evalu: {eb}"
 print("OK: bajty treningu i evalu rowne:", next(iter(tb.values())))
 for n, v in m.items(): print(n, v["train_tokens"], "tokenow", round(v["train_bytes"] / v["train_tokens"], 3), "B/tok")
+import os
+for pair in os.environ.get("E005_EQSTEPS", "").split():   # kontrola rownych krokow: X musi miec wiecej krokow niz partner P
+    x, p = pair.split(":")
+    sx, sp = (m[x]["train_tokens"] - 1) // 131072, (m[p]["train_tokens"] - 1) // 131072
+    assert sx > sp, f"kontrola rownych krokow {pair}: {x} ma {sx} krokow, partner {p} ma {sp} (X musi miec wiecej)"
+    print(f"kontrola rownych krokow {x}-eqsteps: {sp} krokow (jak {p}) zamiast {sx}")
 PY
 }
 
@@ -114,11 +135,16 @@ mbs_for() { # $1 = tokenizer: micro-bs zmierzony w calib (pierwszy bez OOM), a b
   if [ -z "$m" ]; then m=8; [ "$GPU_MEM_MB" -ge 36000 ] && m=16; [ "$GPU_MEM_MB" -ge 60000 ] && m=32; case "$1" in *128*) m=$((m / 2));; esac; fi
   echo "$m"
 }
-train_job() { # $1 = gpu, $2 = tokenizer, $3 = seed
-  local gpu=$1 t=$2 s=$3 out="$ROOT/runs/$2/s$3"
+EQSTEPS="${E005_EQSTEPS:-}"
+train_job() { # $1 = gpu, $2 = tokenizer, $3 = seed, $4.. = dodatkowe argumenty train.py; nazwa przebiegu = $E005_RUN_NAME (domyslnie tokenizer)
+  local gpu=$1 t=$2 s=$3; shift 3
+  local name="${E005_RUN_NAME:-$t}" out="$ROOT/runs/${E005_RUN_NAME:-$t}/s$s"
   local mbs; mbs=$(mbs_for "$t")
-  CUDA_VISIBLE_DEVICES=$gpu python -m model_ab.train --prepared "$ROOT/tok/$t" --name "$t" --seed "$s" --out "$out" --lr "$LR" \
-    --micro-bs "$mbs" --compile --keep-weights --max-shards "$MAXSH" 2>&1 | tee -a "$ROOT/logs/train-$t-s$s.log"
+  CUDA_VISIBLE_DEVICES=$gpu python -m model_ab.train --prepared "$ROOT/tok/$t" --name "$name" --seed "$s" --out "$out" --lr "$LR" \
+    --micro-bs "$mbs" --compile --keep-weights --max-shards "$MAXSH" "$@" 2>&1 | tee -a "$ROOT/logs/train-$name-s$s.log"
+}
+eq_job() { # kontrola rownych krokow: $1 = gpu, $2 = ramie X, $3 = partner P, $4 = ziarno
+  E005_RUN_NAME="$2-eqsteps" train_job "$1" "$2" "$4" --steps-from "$ROOT/tok/$3" --partner "$3"
 }
 worker() { # kolejka seed-major: kazdy GPU bierze kolejne wolne zadanie (mkdir = atomowa blokada); 128k na koncu
   local gpu=$1
@@ -136,6 +162,15 @@ worker() { # kolejka seed-major: kazdy GPU bierze kolejne wolne zadanie (mkdir =
     say "gpu$gpu: start $t seed $s (lr $LR, ramie informacyjne)"
     train_job "$gpu" "$t" "$s" || say "gpu$gpu: BLAD/STOP $t seed $s"
   done; done
+  local pair x p   # kontrole rownych krokow na koncu kolejki (krotsze przebiegi wypelniaja ogon)
+  for pair in $EQSTEPS; do for s in $SEEDS; do
+    x="${pair%%:*}"; p="${pair#*:}"
+    stopped && return 0
+    [ -f "$ROOT/runs/$x-eqsteps/s$s/DONE" ] && continue
+    mkdir "$ROOT/locks/$x-eqsteps-s$s" 2>/dev/null || continue
+    say "gpu$gpu: start $x-eqsteps seed $s (kroki jak $p, lr $LR)"
+    eq_job "$gpu" "$x" "$p" "$s" || say "gpu$gpu: BLAD/STOP $x-eqsteps seed $s (blokada zostaje: rm -r $ROOT/locks/$x-eqsteps-s$s)"
+  done; done
 }
 train_phase() {
   setphase train "macierz: ziarna $SEEDS, lr $LR"
@@ -148,6 +183,9 @@ train_phase() {
   if [ ! -f "$ROOT/SKIP_EXTRA" ]; then for t in $EXTRA; do for s in $SEEDS; do
     [ -f "$ROOT/runs/$t/s$s/DONE" ] || { say "BRAK DONE: $t seed $s"; return 1; }
   done; done; fi
+  local pair; for pair in $EQSTEPS; do for s in $SEEDS; do
+    [ -f "$ROOT/runs/${pair%%:*}-eqsteps/s$s/DONE" ] || { say "BRAK DONE: ${pair%%:*}-eqsteps seed $s"; return 1; }
+  done; done
 }
 
 # --- 2a. pilot LR: 2 tokenizery (nasz i Ani, zeby dobor nie faworyzowal naszego) x 3 LR, 0,25 przebiegu (ziarno 0, poza macierza); 6 zadan na N kartach ----
@@ -185,11 +223,12 @@ PY
 pack_phase() {
   setphase pack "analiza i paczka"
   # czulosc: ewaluacja z kontekstem rownym w bajtach (rejestrowana, tylko eval; wymaga final.pt)
-  local i=0; for t in $TOKENIZERS $EXTRA; do for s in $SEEDS; do
-    ( CUDA_VISIBLE_DEVICES=$((i % NGPU)) python -m model_ab.eval_bytes_ctx --run "$ROOT/runs/$t/s$s" --prepared "$ROOT/tok/$t" --ctx-bytes 6144 2>&1 | tee -a "$LOG" || true ) &
+  local i=0 pair x; for t in $TOKENIZERS $EXTRA $(for pair in $EQSTEPS; do echo "${pair%%:*}-eqsteps"; done); do for s in $SEEDS; do
+    x="${t%-eqsteps}"   # przebieg X-eqsteps ma tokenizacje tok/X
+    ( CUDA_VISIBLE_DEVICES=$((i % NGPU)) python -m model_ab.eval_bytes_ctx --run "$ROOT/runs/$t/s$s" --prepared "$ROOT/tok/$x" --ctx-bytes 6144 2>&1 | tee -a "$LOG" || true ) &
     i=$((i + 1)); [ $((i % NGPU)) -eq 0 ] && wait
   done; done; wait
-  python -m model_ab.analyze --results "$ROOT/runs" --out-json "$ROOT/results/analyze.json" | tee "$ROOT/results/analyze.md"
+  python -m model_ab.analyze --results "$ROOT/runs" ${E005_CONTRASTS:+--contrasts "$E005_CONTRASTS"} --out-json "$ROOT/results/analyze.json" | tee "$ROOT/results/analyze.md"
   ( cd "$ROOT" && tar czf results/e005-wyniki.tgz --exclude='*.pt' --exclude='ckpt*' runs logs results/analyze.* corpus/manifest.json tok/*/meta.json )
   ( cd "$ROOT/results" && sha256sum e005-wyniki.tgz > e005-wyniki.tgz.sha256 )
   say "paczka: $ROOT/results/e005-wyniki.tgz ($(du -h "$ROOT/results/e005-wyniki.tgz" | cut -f1)); $(cat "$ROOT/results/e005-wyniki.tgz.sha256")"

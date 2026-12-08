@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from .arms import apply_steps_cap, steps_cap
 from .bpb import lr_at, shard_order
 from .evaluate import evaluate, summarize
 from .model import LM, Config
@@ -91,6 +92,11 @@ def main() -> None:
     ap.add_argument("--eval-bytes-final", type=int, default=0, help="0 = caly odlozony tekst")
     ap.add_argument("--eval-stride", type=int, default=0, help="0 = ctx/2")
     ap.add_argument("--keep-weights", action="store_true")
+    ap.add_argument("--max-steps", type=int, default=0,
+                    help="kontrola rownych krokow: trenuj tylko N krokow (harmonogram LR rozciagniety na N), 0 = caly budzet bajtow")
+    ap.add_argument("--steps-from", default="",
+                    help="katalog prepared PARTNERA: liczba krokow = jego krokow (kontrola rownych krokow); wylacza sie z --max-steps")
+    ap.add_argument("--partner", default="", help="etykieta partnera (np. ramie z superslowami) do results.json kontroli rownych krokow")
     a = ap.parse_args()
 
     out = Path(a.out)
@@ -103,15 +109,18 @@ def main() -> None:
     order = shard_order(list(meta["shards"]), a.seed)
     if a.max_shards:
         order = order[: a.max_shards]
-    bytes_consumed = sum(meta["shards"][s]["bytes"] for s in order)
+    bytes_available = sum(meta["shards"][s]["bytes"] for s in order)
+    bytes_consumed = bytes_available
     stream = TokenStream([prepared / "train" / f"{s}.bin" for s in order])
     tps = a.tokens_per_step
     assert tps % a.ctx == 0 and (tps // a.ctx) % 1 == 0
     seqs_per_step = tps // a.ctx
     micro = min(a.micro_bs, seqs_per_step)
     assert seqs_per_step % micro == 0, "tokens-per-step / ctx musi byc wielokrotnoscia micro-bs"
-    steps = (stream.total - 1) // tps
-    dropped_tail = stream.total - steps * tps
+    steps_full = (stream.total - 1) // tps
+    cap = steps_cap(a.max_steps, a.steps_from, tps, order)
+    steps = apply_steps_cap(steps_full, cap)
+    dropped_tail = stream.total - steps_full * tps
     device = pick_device(a.device)
     use_bf16 = device == "cuda"
     torch.manual_seed(a.seed)
@@ -137,7 +146,9 @@ def main() -> None:
     def emit(rec: dict) -> None:
         log.write(json.dumps(rec) + "\n"); log.flush()
 
-    avg_bytes_per_tok = bytes_consumed / stream.total
+    avg_bytes_per_tok = bytes_available / stream.total
+    if cap:  # kontrola rownych krokow: realnie zuzyta tylko czesc tekstu (oszacowanie po sredniej B/tok)
+        bytes_consumed = int(steps * tps * avg_bytes_per_tok)
     stride = a.eval_stride or None
     mid_steps = {int(steps * (k + 1) / (a.eval_points + 1)) for k in range(a.eval_points)}
     evals = []
@@ -146,7 +157,7 @@ def main() -> None:
         evals.append({"step": 0, "progress": 0.0, **summarize(pd)}); emit({"eval": evals[-1]})
 
     emit({"start": {"name": a.name, "seed": a.seed, "steps": steps, "tokens_total": stream.total, "bytes_consumed": bytes_consumed,
-                    "n_params_body": n_body, "n_params_total": n_total, "device": device, "tokens_per_step": tps,
+                    "steps_cap": cap or None, "n_params_body": n_body, "n_params_total": n_total, "device": device, "tokens_per_step": tps,
                     "dropped_tail_tokens": dropped_tail, "shards": len(order),
                     "gpu": os.environ.get("CUDA_VISIBLE_DEVICES", ""), "micro_bs": micro}})
     t0 = time.time(); t_last = t0; step_last = step0
@@ -204,7 +215,10 @@ def main() -> None:
         "name": a.name, "seed": a.seed, "tokenizer_sha256": meta["tokenizer_sha256"], "vocab": meta["vocab"],
         "config": cfg.as_dict(), "n_params_body": n_body, "n_params_total": n_total,
         "args": vars(a), "device": device, "torch": torch.__version__, "python": platform.python_version(),
-        "git": git_sha(), "steps": steps, "tokens_per_step": tps, "tokens_total": stream.total,
+        "git": git_sha(), "steps": steps, "steps_full_budget": steps_full, "tokens_per_step": tps, "tokens_total": stream.total,
+        "tokens_trained": steps * tps,
+        "control": ({"type": "equal_steps", "partner": a.partner or None, "steps_cap": cap, "steps_full_budget": steps_full,
+                     "bytes_trained_est": bytes_consumed, "bytes_available": bytes_available} if cap else None),
         "dropped_tail_tokens": dropped_tail, "bytes_consumed": bytes_consumed,
         "bytes_consumed_sha256": hashlib.sha256(json.dumps(consumed).encode()).hexdigest(),
         "consumed": consumed, "bytes_per_token_train": avg_bytes_per_tok,

@@ -115,7 +115,7 @@ class RealSource:
         try:
             r = subprocess.run(["ssh", "-i", str(Path(self.ssh_key).expanduser()), "-p", str(inst["ssh_port"]), "-o", "BatchMode=yes",
                                 "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new", f"root@{inst['ssh_host']}",
-                                "cat /workspace/e005/status.json"], capture_output=True, text=True, timeout=60)
+                                f"cat /workspace/{os.environ.get('E005_TAG', 'e005')}/status.json"], capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
                 return None, (r.stderr.strip()[-200:] or f"ssh rc={r.returncode}")
             return json.loads(r.stdout), ""

@@ -21,6 +21,7 @@ from pathlib import Path
 GUARD_FRAC = 0.97       # projekcja ponad 97% limitu = dzialanie
 HARD_SPENT_FRAC = 0.95  # wydatek ponad 95% limitu = STOP bez wzgledu na projekcje
 # koszt FLOPs na token 128k wzgledem 64k (6 x N razem + uwaga), z budget.ModelShape (model ~30M ciala: ok. 1,42x)
+from .arms import eq_name, parse_eqsteps
 from .budget import ModelShape, queue_schedule
 
 VOCAB_COST = {"128": ModelShape(vocab=131072).train_flops_per_token() / ModelShape().train_flops_per_token()}
@@ -80,25 +81,28 @@ def last_error(root: Path) -> str:
     return best
 
 
-def plan_runs(root: Path, tokenizers: list[str], seeds: list[int], extra: list[str], skip_extra: bool) -> list[dict]:
+def plan_runs(root: Path, tokenizers: list[str], seeds: list[int], extra: list[str], skip_extra: bool,
+              eqsteps: list[tuple[str, str]] | None = None) -> list[dict]:
+    """Kolejnosc jak w run_all.sh: ziarna (rowne bajty), 128k, na koncu kontrole rownych krokow (X-eqsteps; tokenow tyle co partner)."""
     runs = []
-    for s in seeds:
-        for t in tokenizers + ([] if skip_extra else extra):
-            meta = read_json(root / "tok" / t / "meta.json", {}) or {}
-            tokens = meta.get("train_tokens")
-            done = (root / "runs" / t / f"s{s}" / "DONE").exists()
-            frac = 1.0 if done else 0.0
-            if not done:
-                recs = tail_jsonl(root / "runs" / t / f"s{s}" / "train_log.jsonl", 60)
-                steps = next((r["start"]["steps"] for r in recs if "start" in r), None)
-                if not steps:
-                    st = read_json(root / "runs" / t / f"s{s}" / "start.json")
-                    steps = st and st.get("steps")
-                last = [r for r in recs if "step" in r and "loss_nats_tok" in r]
-                if steps and last:
-                    frac = min(1.0, (last[-1]["step"] + 1) / steps)
-            runs.append({"tokenizer": t, "seed": s, "tokens": tokens, "frac": frac, "done": done,
-                         "weight": next((w for k, w in VOCAB_COST.items() if k in t), 1.0)})
+    jobs = [(t, t, s) for s in seeds for t in tokenizers + ([] if skip_extra else extra)]
+    jobs += [(eq_name(x), p, s) for s in seeds for x, p in (eqsteps or [])]
+    for t, tok_src, s in jobs:
+        meta = read_json(root / "tok" / tok_src / "meta.json", {}) or {}
+        tokens = meta.get("train_tokens")
+        done = (root / "runs" / t / f"s{s}" / "DONE").exists()
+        frac = 1.0 if done else 0.0
+        if not done:
+            recs = tail_jsonl(root / "runs" / t / f"s{s}" / "train_log.jsonl", 60)
+            steps = next((r["start"]["steps"] for r in recs if "start" in r), None)
+            if not steps:
+                st = read_json(root / "runs" / t / f"s{s}" / "start.json")
+                steps = st and st.get("steps")
+            last = [r for r in recs if "step" in r and "loss_nats_tok" in r]
+            if steps and last:
+                frac = min(1.0, (last[-1]["step"] + 1) / steps)
+        runs.append({"tokenizer": t, "seed": s, "tokens": tokens, "frac": frac, "done": done,
+                     "weight": next((w for k, w in VOCAB_COST.items() if k in t), 1.0)})
     return runs
 
 
@@ -147,7 +151,7 @@ def snapshot(root: Path, usd_per_h: float, usd_limit: float, now: float | None =
         rate = calib.get("tok_s_per_gpu")
 
     # pozostala praca: kolejka przebiegow w kolejnosci run_all.sh na N kartach (aktywne przebiegi zajmuja karty do swojego konca)
-    runs = plan_runs(root, tokenizers, seeds, extra, skip_extra)
+    runs = plan_runs(root, tokenizers, seeds, extra, skip_extra, parse_eqsteps(env("E005_EQSTEPS", "")))
     default_tokens = float(env("E005_TOKENS_PER_RUN", "0") or 0) or None
     pending, busy = [], []
     for r in runs:

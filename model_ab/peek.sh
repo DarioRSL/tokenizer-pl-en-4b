@@ -9,8 +9,8 @@ KEY="$(cat "${E005_VAST_KEY:-$HOME/.config/vast_ai_fabryka.key}")"
 SSHK="${E005_SSH_KEY:-$HOME/.config/vast_pod_fabryka}"
 read -r HOST PORT STATE < <(vastai show instance "$ID" --api-key "$KEY" --raw | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['ssh_host'], d['ssh_port'], d.get('actual_status'))")
 echo "== instancja $ID: $STATE, $HOST:$PORT =="
-ssh -i "$SSHK" -p "$PORT" -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$HOST" bash -s -- "$N" <<'REMOTE'
-N="$1"; R=/workspace/e005
+ssh -i "$SSHK" -p "$PORT" -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$HOST" env E005_TAG="${E005_TAG:-e005}" bash -s -- "$N" <<'REMOTE'
+N="$1"; R="/workspace/${E005_TAG:-e005}"
 python3 - "$R" <<'PY'
 import json, sys
 try:
