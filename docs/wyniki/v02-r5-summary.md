@@ -152,5 +152,5 @@ Pierwsza proba, `P42_nfd0_ns`, zostala porzucona po wynikach NFD (nfd 0 nie wcho
 
 ## Nastepny krok
 
-E-007, A/B na modelu, start 2026-12-08 ok. 12:50 na 4x A100. Ramiona: v0.1-64k, L_nl, P42, P42ns, ours-nosuper64. Pary przy rownej liczbie krokow:
-ours-nosuper64 vs v0.1-64k oraz P42ns vs P42. Wyniki w toku.
+Wyniki E-007 (2026-12-08, modele 30M, rowne bajty, 3 ziarna): superwordy kosztuja BPB. P42ns vs P42: -3,89% przy rownych bajtach, -2,15% przy rownych krokach (czysty efekt tokenizera); ours-nosuper64 vs v0.1-64k przy rownych krokach ok. -2,4%. L_nl, P42 i v0.1-64k nieodroznialne w BPB (PL 1,3846/1,3850/1,3872), lepsza kompresja PL P42 nie dala lepszego BPB. Udzial jezykow nie rusza BPB (P42ns-eqsteps 1,2350 vs ours-nosuper64-eqsteps 1,2338). Zakres: tylko 30M i domeny PL/EN/kod/math/agent, bez EU/CHAT/NOTATION; nie przenosi sie na 4B. Do decyzji: kryterium kompresja czy BPB.
+Szczegoly: repo tokenizer-pl-en-4b, galaz feat/e007-model-ab, docs/wyniki/e007-wyniki.md.
