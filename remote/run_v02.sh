@@ -55,7 +55,7 @@ fi
 # 3. szybki autotest kodu (kilkanascie sekund)
 if [ "${SKIP_SELFTEST:-0}" != "1" ] && [ -d tests ]; then
   phase "autotest"
-  "$PYTHON" -m pytest -q -x tests/test_super_parts.py tests/test_bgates.py tests/test_eval7.py tests/test_fetch_eval7.py 2>&1 | tail -3
+  "$PYTHON" -m pytest -q -x tests/test_super_parts.py tests/test_bgates.py tests/test_eval7.py tests/test_fetch_eval7.py tests/test_grid.py 2>&1 | tail -3
 fi
 
 # 4. orkiestrator (dane, kolejka budow, bramki, ocena, analiza regresji)

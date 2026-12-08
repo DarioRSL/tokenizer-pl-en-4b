@@ -93,6 +93,7 @@ class Comp:
     dev: dict = field(default_factory=dict)
     train: dict = field(default_factory=dict)
     note: str = ""
+    pool_mb: float = 0.0  # deklarowany rozmiar puli (MB); tylko dla dodatkowych pul PL (pl_pool=ext)
 
     @property
     def pool_name(self) -> str:
@@ -171,6 +172,63 @@ SKIPPED_NOTATIONS = {
     "emoji": "nie znaleziono zbioru z jasna licencja i naturalnym tekstem z emoji (zbiory emoji to grafiki, tweety maja warunki platformy)",
     "tex_dokumenty": "commitpackft 'tex' to 0,5 MB, za malo na udzial w osi; LaTeX pokrywa NuminaMath",
 }
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rozszerzona pula PL (runda 5, `pl_pool: ext`). NOWE pliki/grupy wierszy tych samych zrodel co trening PL v0.1; stare
+# pule i pliki K0 zostaja bez zmian (domyslny plan bit w bit jak dotad). Wagi w grupie pl ~ rozmiar puli (MB/3,33), wiec
+# plan czerpie ze wszystkich zrodel proporcjonalnie do pojemnosci (stare 183+100+67 MB + nowe 200+150+100 MB = 800 MB).
+# Rozlacznosc: inne pliki parquet niz dev (pl_finepdfs_edu 000_00010, pl_fineweb2_late 001_00004, dynaword wolne_lektury i
+# dziennik_ustaw) i niz K0 (000_00000), a wikipedia z tego samego pliku co K0 tylko z grup wierszy spoza K0.
+# ---------------------------------------------------------------------------------------------------------------------
+
+FINEPDFS = "HuggingFaceFW/finepdfs-edu"
+FINEPDFS_REV = "9cfabe2127faca99b3d5c4dc6d1fcb397399ebde"
+DYNAWORD = "SlayerLab/polish-dynaword"
+DYNAWORD_REV = "cc80dd9ae30203a54cf669f402f25754d964cf3c"
+# grupy wierszy dynaword/wikipedia uzyte w K0 (manifest.json, train_samples["2-1000-agent"].train_pl_wikipedia.row_groups_used)
+K0_WIKI_GROUPS = (0, 20, 65, 77, 109, 160, 310, 385, 548, 617, 670, 681, 704, 719)
+PL_POOL_MODES = ("base", "ext")
+LIC_ODC_FW = "karta zbioru (front matter: license: odc-by); warunki Common Crawl: do sprawdzenia"
+
+
+def pl_extra_components() -> list[Comp]:
+    return [
+        Comp("pl_fineweb2_x1", "plx", "fw2", 60, FW2, FW2_REV, "odc-by", LIC_ODC_FW,
+             train={"path": "data/pol_Latn/train/000_00001.parquet"}, pool_mb=200.0,
+             note="fineweb-2 pol_Latn, inny plik niz K0 (000_00000) i dev (001_00004)"),
+        Comp("pl_finepdfs_edu_x1", "plx", "fw2", 45, FINEPDFS, FINEPDFS_REV, "odc-by", LIC_ODC_FW,
+             train={"path": "data/pol_Latn/train/000_00001.parquet"}, pool_mb=150.0,
+             note="finepdfs-edu pol_Latn, inny plik niz K0 (000_00000) i dev (000_00010)"),
+        Comp("pl_wikipedia_x1", "plx", "dynawiki", 30, DYNAWORD, DYNAWORD_REV,
+             "CC-BY-SA-3.0, CC-BY-SA-4.0 albo oba, per rekord",
+             "karta podzbioru wikipedia.md (karta glowna: license other, per-record)",
+             train={"path": "data/wikipedia/wikipedia.parquet", "skip_groups": K0_WIKI_GROUPS}, pool_mb=100.0,
+             note="ten sam plik co K0, ale tylko grupy wierszy spoza K0 (skip_groups)"),
+    ]
+
+
+def pool_components() -> list[Comp]:
+    """Wszystkie skladniki z pula pobierana do v02pool: nowe domeny plus dodatkowe pule PL."""
+    return components() + pl_extra_components()
+
+
+def pl_extra_overlaps() -> list[str]:
+    """Statyczna kontrola rozlacznosci zrodel dodatkowych pul PL: te same (repo, plik) co dev PL albo co K0 (bez skip_groups)."""
+    from . import fetch_data as fd
+
+    dev = {(x.repo, x.path) for x in fd.SOURCES if x.role == "test"}
+    k0 = {(x.repo, x.path) for x in fd.SOURCES if x.role == "train"}
+    bad = []
+    for c in pl_extra_components():
+        key = (c.repo, c.train["path"])
+        if key in dev:
+            bad.append(f"{c.name}: plik {key[1]} jest zrodlem dev")
+        if key in k0:
+            groups = set(c.train.get("skip_groups", ()))
+            if c.kind != "dynawiki" or not set(K0_WIKI_GROUPS) <= groups:
+                bad.append(f"{c.name}: plik {key[1]} jest zrodlem K0 bez wykluczenia jego grup wierszy")
+    return bad
 
 
 def comp_by_name() -> dict[str, Comp]:
@@ -314,6 +372,16 @@ def render_chat(messages: list[dict]) -> str:
 def stream_fw2(c: Comp, role: str, seed: int) -> Iterator[tuple[str, str]]:
     pf = open_pq(c.repo, c.revision, c.dev["path"] if role == "dev" else c.train["path"])
     for r in pq_rows(pf, ["text", "id"], seed):
+        yield r["text"], str(r["id"])
+
+
+def stream_dynawiki(c: Comp, role: str, seed: int) -> Iterator[tuple[str, str]]:
+    """Wikipedia z dynaword: grupy wierszy z pominieciem `skip_groups` (te z K0), reszta tasowana ziarnem."""
+    pf = open_pq(c.repo, c.revision, c.train["path"])
+    skip = set(c.train.get("skip_groups", ()))
+    order = [g for g in range(pf.num_row_groups) if g not in skip]
+    random.Random(seed).shuffle(order)
+    for r in pq_rows(pf, ["text", "id"], seed, groups=order):
         yield r["text"], str(r["id"])
 
 
@@ -543,7 +611,7 @@ def stream_synth(c: Comp, role: str, seed: int):
 STREAMS: dict[str, Callable] = {
     "fw2": stream_fw2, "ultrachat": stream_ultra, "oasst2": stream_oasst, "numina": stream_numina,
     "commitpack": stream_cpft, "lichess": stream_pgn, "smiles": stream_smiles, "ipa": stream_ipa,
-    "synth": stream_synth, "regex": stream_regex,
+    "synth": stream_synth, "regex": stream_regex, "dynawiki": stream_dynawiki,
 }
 MIN_CHARS_BY_KIND = {"smiles": 100, "ipa": 100, "regex": 100, "synth": 100, "oasst2": 60, "ultrachat": 100, "numina": 100,
                      "lichess": 200, "commitpack": 100}
@@ -679,21 +747,25 @@ def full_shares(new: dict[str, float], base_ratio: dict[str, float] | None = Non
     return shares
 
 
-def group_members(group: str) -> dict[str, float]:
-    """Skladniki grupy: nazwa pliku (bez .txt) -> waga."""
+def group_members(group: str, pl_pool: str = "base") -> dict[str, float]:
+    """Skladniki grupy: nazwa pliku (bez .txt) -> waga. `pl_pool="ext"`: grupa pl dostaje tez dodatkowe pule PL."""
+    if pl_pool not in PL_POOL_MODES:
+        raise ValueError(f"zle pl_pool {pl_pool!r}; dozwolone: {', '.join(PL_POOL_MODES)}")
+    if group == "pl" and pl_pool == "ext":
+        return {**OLD_GROUPS["pl"], **{c.pool_name: c.weight for c in pl_extra_components()}}
     if group in OLD_GROUPS:
         return dict(OLD_GROUPS[group])
     return {c.pool_name: c.weight for c in axis_comps(group)}
 
 
-def plan_mix(shares: dict[str, float], mb: float, avail: dict[str, int] | None = None) -> dict[str, dict]:
+def plan_mix(shares: dict[str, float], mb: float, avail: dict[str, int] | None = None, pl_pool: str = "base") -> dict[str, dict]:
     """Kwota bajtow na plik. Gdy pula/plik ma mniej niz kwota, brak jest rozdzielany po rodzenstwie grupy (wg wag)."""
     total = mb * 1e6
     plan: dict[str, dict] = {}
     for g, pct in shares.items():
         if pct <= 0:
             continue
-        members = group_members(g)
+        members = group_members(g, pl_pool)
         target = total * pct / 100
         quota = {n: 0.0 for n in members}
         capacity = {n: (float("inf") if avail is None else float(avail.get(n, 0))) for n in members}
@@ -780,17 +852,17 @@ def avail_bytes(k0_dir: Path, pool_dir: Path) -> dict[str, int]:
         for n in g:
             p = k0_dir / f"{n}.txt"
             out[n] = p.stat().st_size if p.is_file() else 0
-    for c in components():
+    for c in pool_components():
         p = pool_dir / f"{c.pool_name}.txt"
         out[c.pool_name] = p.stat().st_size if p.is_file() else 0
     return out
 
 
 def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir: Path, out_dir: Path,
-            sample_seed: int | None = None, base_ratio: dict[str, float] | None = None) -> dict:
+            sample_seed: int | None = None, base_ratio: dict[str, float] | None = None, pl_pool: str = "base") -> dict:
     avail = avail_bytes(k0_dir, pool_dir)
     shares = full_shares(mix, base_ratio)
-    plan = plan_mix(shares, mb, avail)
+    plan = plan_mix(shares, mb, avail, pl_pool)
     group_short = plan.pop("_group_shortfall", {})
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.txt"):
@@ -812,6 +884,7 @@ def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir:
     info = {"name": name, "mix_new_groups_pct": mix, "shares_pct": {g: round(v, 3) for g, v in shares.items()},
             "mb_target": mb, "bytes_total": total, **({"sample_seed": sample_seed} if sample_seed else {}),
             **({"base_ratio": base_ratio} if base_ratio else {}),
+            **({"pl_pool": pl_pool} if pl_pool != "base" else {}),
             "share_pct_actual": {g: round(100 * b / total, 2) for g, b in by_group.items()},
             "group_shortfall_bytes": {g: v for g, v in group_short.items() if v > 0}, "files": files}
     dev = {g: round(by_group.get(g, 0) * 100 / total - shares[g], 2) for g in shares if shares[g] > 0}
@@ -832,10 +905,14 @@ def grid_needs(grid: dict, mb_default: float, avail: dict[str, int] | None = Non
             continue
         mix = {**grid.get("base_mix", {}), **v.get("mix", {})}
         br = v.get("base_ratio") or grid.get("defaults", {}).get("base_ratio")
-        plan = plan_mix(full_shares(mix, br), mb_default, avail)
+        pl_pool = v.get("pl_pool") or grid.get("defaults", {}).get("pl_pool") or "base"
+        plan = plan_mix(full_shares(mix, br), mb_default, avail, pl_pool)
+        extra = {c.pool_name: c for c in pl_extra_components()}
         for n, p in plan.items():
             if n != "_group_shortfall" and p["group"] in ("eu", "chat", "notation"):
                 need[n] = max(need[n], p["quota"])
+            elif n in extra:  # dodatkowa pula PL: zawsze co najmniej deklarowany rozmiar (jedna pula na wszystkie warianty)
+                need[n] = max(need[n], p["quota"], int(extra[n].pool_mb * 1e6))
     return dict(need)
 
 
@@ -846,7 +923,7 @@ def run_pools(pool_dir: Path, needs: dict[str, int], dev_dirs: list[Path], only:
     Po pobraniu `regrid(avail)` (gdy podano) liczy potrzeby ponownie ze zmierzonymi rozmiarami: zrodlo mniejsze od kwoty
     przerzuca brak na rodzenstwo, wiec rodzenstwo moze wymagac wiekszej puli. Powtarzamy do `rounds` razy."""
     exclude = dev_hashes(*dev_dirs)
-    cmap = {c.pool_name: c for c in components()}
+    cmap = {c.pool_name: c for c in pool_components()}
     meta_path = pool_dir / "pools.json"
     meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
     pool_dir.mkdir(parents=True, exist_ok=True)
@@ -887,7 +964,7 @@ def run_pools(pool_dir: Path, needs: dict[str, int], dev_dirs: list[Path], only:
         avail = {n: (m["bytes_utf8"] if m.get("exhausted") else 10**13) for n, m in meta.items()}
         for g in OLD_GROUPS.values():
             avail.update({n: 10**13 for n in g})  # stare zrodla: nie ograniczaja planu (K0 ma wlasna kontrole rozmiaru)
-        for c in components():
+        for c in pool_components():
             avail.setdefault(c.pool_name, 10**13)
         new_needs = regrid(avail)
         grew = {n: v for n, v in new_needs.items() if v > needs.get(n, 0)}
@@ -973,12 +1050,14 @@ def run_check(dev_dirs: list[Path], train_dirs: list[Path], min_len: int = 80, m
                     hits[(dom, f.stem)] += 1
     total_hits = sum(hits.values())
     frac = total_hits / max(1, n_dev_lines)
+    overlaps = pl_extra_overlaps()
     return {
         "method": f"sha256 tekstu dokumentow dev vs dokumenty odrzucone przy budowie puli (patrz pools.json) + wspolne linie >= {min_len} znakow (blake2b-8)",
         "dev_docs": len(dev_doc), "dev_long_lines": n_dev_lines, "train_files_scanned": scanned_files,
         "shared_long_lines": total_hits, "shared_long_lines_fraction_of_dev": round(frac, 6),
         "top_shared": [{"dev": a, "train_file": b, "lines": n} for (a, b), n in hits.most_common(8)],
-        "max_allowed_fraction": max_shared_frac, "disjoint": frac <= max_shared_frac,
+        "pl_extra_source_overlaps": overlaps,
+        "max_allowed_fraction": max_shared_frac, "disjoint": frac <= max_shared_frac and not overlaps,
     }
 
 
@@ -1014,6 +1093,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--pool-dir", type=Path, default=Path("data/raw/v02pool"))
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--base-ratio", default="", help="pl=45,en=23,code=20,agent=7,math=5 (domyslnie 35/28/25/7/5 z v0.1; podzial reszty po eu/chat/notation)")
+    s.add_argument("--pl-pool", choices=PL_POOL_MODES, default="base",
+                   help="ext = grupa PL czerpie tez z dodatkowych pul (train_pl_*_x1); domyslnie tylko stare pliki K0")
     s.add_argument("--sample-seed", type=int, default=None,
                    help="ziarno okna probkowania (replikat poziomu szumu): inne dokumenty, te same udzialy; domyslnie prefiks jak dotad")
     s = sub.add_parser("check")
@@ -1025,6 +1106,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--mix", default="")
     s.add_argument("--base-ratio", default="")
     s.add_argument("--mb", type=float, default=1000.0)
+    s.add_argument("--pl-pool", choices=PL_POOL_MODES, default="base")
     return p.parse_args(argv)
 
 
@@ -1045,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
         print("potrzebne pule (B):", json.dumps(needs))
         run_pools(a.pool_dir, needs, [a.dev_dir, a.test_dir], a.only, regrid=lambda av: grid_needs(grid, a.mb, av))
     elif a.cmd == "mix":
-        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out, a.sample_seed, parse_base_ratio(a.base_ratio))
+        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out, a.sample_seed, parse_base_ratio(a.base_ratio), a.pl_pool)
         print(json.dumps({k: info[k] for k in ("name", "bytes_total", "share_pct_actual", "share_deviation_over_0_5pp")}))
     elif a.cmd == "check":
         res = run_check(a.dev_dir, a.train_dir, max_shared_frac=a.max_shared_frac)
@@ -1055,7 +1137,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 0 if res["disjoint"] else 1
     elif a.cmd == "plan":
-        plan = plan_mix(full_shares(parse_mix(a.mix), parse_base_ratio(a.base_ratio)), a.mb, None)
+        plan = plan_mix(full_shares(parse_mix(a.mix), parse_base_ratio(a.base_ratio)), a.mb, None, a.pl_pool)
         plan.pop("_group_shortfall", None)
         print(json.dumps(plan, indent=1))
     return 0

@@ -323,3 +323,19 @@ def test_max_udzial_pl_bez_niedoboru():
     w = fe.OLD_GROUPS["pl"]
     cap = min(sizes[n] / (w[n] / sum(w.values())) for n in sizes)
     assert 349 < cap < 350  # ok. 34,9% miksu 1000 MB bez niedoboru w zadnym pliku
+
+
+def test_budowa_utwardza_tokenizer_przed_bramkami(monkeypatch, tmp_path):
+    o, cmds = _orch(monkeypatch, tmp_path, lambda v: [{**v, "name": "A"}])
+    (tmp_path / "mix").mkdir()
+    (tmp_path / "mix" / "_mix.json").write_text("{}")
+    monkeypatch.setattr(type(o), "mix_dir_for", lambda self, v: tmp_path / "mix")
+    o.build(o.variants[0])
+    mods = [next(w for w in c.split() if w.startswith("tokenizer_lab.")) for c in cmds if "tokenizer_lab." in c]
+    assert mods.index("tokenizer_lab.harden") < mods.index("tokenizer_lab.gates")
+    h = next(c for c in cmds if "tokenizer_lab.harden" in c).split()
+    assert h[-2].endswith("/A/tok") and h[-1].endswith("/A/tok_h")  # wejscie to oryginal, wyjscie kopia obok
+    g = next(c for c in cmds if "tokenizer_lab.gates" in c).split()
+    assert g[g.index("tokenizer_lab.gates") + 1].endswith("/A/tok_h/tokenizer.json")  # bramki na kopii
+    b = next(c for c in cmds if "tokenizer_lab.bgates" in c).split()
+    assert b[b.index("tokenizer_lab.bgates") + 1].endswith("/A/tok/tokenizer.json")  # reszta na oryginale

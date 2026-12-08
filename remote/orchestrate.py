@@ -159,6 +159,8 @@ class Orchestrator:
                         v["strict_ws"] = by[v["nest_from"]]["strict_ws"]  # True (letter) albo "nlruns"; superbpe dziedziczy to samo z config.json rodzica
                     if by[v["nest_from"]].get("base_ratio"):
                         v["base_ratio"] = by[v["nest_from"]]["base_ratio"]
+                    if by[v["nest_from"]].get("pl_pool"):
+                        v["pl_pool"] = by[v["nest_from"]]["pl_pool"]
                     v["mix"] = by[v["nest_from"]]["mix"]
                     v["data"] = by[v["nest_from"]].get("data")
                 else:  # rodzic z wczesniejszej rundy: mieszanka z jego mix.json (a nie z base_mix tej siatki)
@@ -169,6 +171,8 @@ class Orchestrator:
                     v["mix"] = mjd["mix_new_groups_pct"]
                     if mjd.get("base_ratio"):
                         v["base_ratio"] = mjd["base_ratio"]
+                    if mjd.get("pl_pool"):
+                        v["pl_pool"] = mjd["pl_pool"]
         if only:
             out = [v for v in out if v["name"] in only or v.get("nest_from") in only]
         return out
@@ -388,7 +392,8 @@ class Orchestrator:
                                       "--mb", str(self.mb), "--k0-dir", raw / f"train-2-{self.mb}-agent",
                                       "--pool-dir", raw / "v02pool", "--out", indir,
                                       *(["--sample-seed", str(v["sample_seed"])] if v.get("sample_seed") else []),
-                                      *(["--base-ratio", ",".join(f"{k}={x}" for k, x in v["base_ratio"].items())] if v.get("base_ratio") else [])),
+                                      *(["--base-ratio", ",".join(f"{k}={x}" for k, x in v["base_ratio"].items())] if v.get("base_ratio") else []),
+                                      *(["--pl-pool", v["pl_pool"]] if v.get("pl_pool") and v["pl_pool"] != "base" else [])),
                              logs / "mix.log")
                 shutil.copy(indir / "_mix.json", d / "mix.json")
                 mj = read_json(indir / "_mix.json")
@@ -416,7 +421,8 @@ class Orchestrator:
                      rss_peak_gb=cfg.get("peak_rss_gb"), timings=cfg.get("timings"))
             if not os.environ.get("KEEP_MIX") and v.get("data") != "v01" and not v.get("nest_from"):
                 self.cleanup_mix(name, indir)
-            gargs = [tok_dir / "tokenizer.json", "--json-out", d / "gates.json", "--test-glob", "data/raw/test/*.jsonl",
+            hard_dir = self.harden_tok(tok_dir, logs / "harden.log")
+            gargs = [hard_dir / "tokenizer.json", "--json-out", d / "gates.json", "--test-glob", "data/raw/test/*.jsonl",
                      "data/raw/dev7/*.jsonl"]
             if DRY:
                 gargs += ["--fuzz-n", "2000", "--max-docs", "150"]
@@ -440,6 +446,14 @@ class Orchestrator:
             self.set(name, state="failed", error=str(e)[:200])
             with self.lock:
                 self.running.pop(name, None)
+
+    def harden_tok(self, tok_dir: Path, log: Path) -> Path:
+        """Utwardzona kopia `tok_h` obok `tok` (tokenizer.json bez zmian, bajt w bajt); bramki ida na kopii. Bez niej bramka c pada."""
+        hard_dir = tok_dir.parent / (tok_dir.name + "_h")
+        if hard_dir.exists():
+            shutil.rmtree(hard_dir)
+        self.run(self.mod("harden", tok_dir, hard_dir), log)
+        return hard_dir
 
     def mix_dir_for(self, v: dict) -> Path:
         key = v["name"] if not v.get("nest_from") else v["nest_from"]
