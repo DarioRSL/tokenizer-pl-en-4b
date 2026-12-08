@@ -39,6 +39,20 @@ Pelne tabele: `v02-r1-summary.md`, `v02-r2-summary.md`.
 - PL40 (PL 26% miksu): PL -4.0% zamiast -5.2% za -0.3% sredniej; przy 128k -0.3% sredniej, PL +5.6% wzgledem v0.1 64k.
 - Wiecej superwordow (3/8) przy 128k nic nie daje (-0.04%); przy 64k +0.13%.
 
+## Runda 5 (16 wariantow: 8 rodzicow 64k i 8 dzieci 128k, priorytet PL)
+
+- L_nl odtworzony bit w bit (2bd3fd60); paczka wynikow sha256 489c19a2a6c487be6f532ede001059e52c76d26a17fc9ee9cbf5bae581cdd6ac.
+- Pula PL rozszerzona (`ext`), udzial PL 35 / 42 / 50%: PL rosnie monotonicznie (64k: -0,91 / +0,74 / +2,33%), EN i CODE traca; P50 ma najnizsza srednia.
+- NFD 0 bije 0,1 i domyslne 0,2 na obecnym zbiorze dev (NFC; P42: 4,0640 / 4,0480 / 4,0330), ale NIE jest odporny (dlatego wybrano P42, nie P42_nfd0): na PL w NFD traci ok. 24% B/tok (64k) i 26% (128k), P42_nfd10 5%, v0.1 i P42 domyslny ok. 2%; zaden tokenizer nie ma normalizera NFC. EU 10% i notacja 5% nie daja zysku.
+- Regula (PL >= v0.1 przy rownym rozmiarze, potem srednia) wskazywala formalnie P42_nfd0 (64k 4,0640, +5,47%, PL +0,53%, sha 40e0ea22), ale test odpornosci na NFD
+  (`artifacts/r5/nfd_check/result.json`) odwrocil decyzje: P42_nfd0 traci 24% (64k) i 26% (128k) B/tok PL na wejsciu NFD, P42 ok. 2% jak v0.1, brak normalizera w kazdym tokenizerze.
+  **Zwyciezca ostateczny: P42** (PL 42%, pule ext, nfd 0,2): 64k 4,0330 (+4,66% vs v0.1, PL +0,74%, EN -3,62%, CODE -4,62%, MATH -1,51%, sha 8faa6ea4); koszt wzgledem P42_nfd0 0,77% sredniej na dev w NFC.
+  128k `P42_128k` (sha a47c674c): 4,4358, przy rownym slowniku (128k vs v0.1 128k, `artifacts/r5/cmp128/vs.md`) +5,56%, PL +0,48%, EN -3,68%, CODE -4,45%, MATH -1,71%. Dla porownania: P42_nfd0_128k +6,31% (PL +0,31%), P50_128k +4,56%, P35_128k +6,26% (PL -1,05%), L_nl_128k +7,60% (PL -4,87%). Przy 128k regresy EN, CODE i MATH sa, tak jak przy 64k.
+- L_nl ma wyzsza srednia (4,1125), ale PL -5,22% przy 64k; P42 jest ok. 1,9% nizej w sredniej. Bramki a-f i B OK, superwordy >8: 0.
+- Prog rozlacznosci: rundy liczone z `MAX_SHARED_FRAC=0.1`, bo nakladanie dokumentow jest zerowe, ale 7,9% dlugich linii dev (>= 80 znakow) wystepuje w treningu (glownie boilerplate kodu i matematyki). Kontrola przecieku (`artifacts/r5/leak_check/`): ok. 10% dokumentow dev w pl_finepdfs_edu i pl_fineweb2_late zawiera taka linie (pule bazowe i x1); po ich usunieciu delty PL przesuwaja sie najwyzej o 0,018 pp (P42 vs v0.1 +0,736 -> +0,741, P42 vs L_nl +6,283 -> +6,268), wiec przewaga ext nie wynika z przecieku.
+- Bliźniak bez superwordow `P42_ns` zbudowany (`remote/grid_r5n.json`, `artifacts/r5n/x/results`, tgz sha256 76d68bcf57441fd0b11296c6b6f895005815bfc8e05cf94097a81c33c1ff28e5, sha tokenizera 20ca11a6, scope none, vocab 65536, ta sama mieszanka co P42, bramki twarde OK, srednia 7 osi 3,5658, -7,46% vs v0.1). Pierwsza proba `P42_nfd0_ns` porzucona po wyniku NFD; jedno ponowne uruchomienie padlo, bo nie ustawiono MAX_SHARED_FRAC=0.1.
+- Szczegoly: `docs/wyniki/v02-r5-summary.md`. Dalej: E-007, A/B na modelu od 2026-12-08 ok. 12:50 na 4x A100 (ramiona v0.1-64k, L_nl, P42, P42ns, ours-nosuper64; pary przy rownych krokach ours-nosuper64:v0.1-64k i P42ns:P42), wyniki w toku.
+
 ## Kandydaci na czwartek
 
 Porownanie przy rownym rozmiarze slownika (128k wzgledem v0.1 128k, bootstrap parowany 2000; `artifacts/kandydaci-v02/vs_v01_128k.md`):

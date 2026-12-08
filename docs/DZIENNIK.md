@@ -157,3 +157,13 @@ Cztery rundy (50 buildow) na mieszance z EU/CHAT/NOTATION. Najlepsza rodzina L_n
 limit superwordu 8 tokenow bazy, filtr nlruns): 128k +7.6% wzgledem v0.1 128k, 64k +6.7% wzgledem v0.1 64k.
 Regres PL/EN/CODE przy rownym rozmiarze (PL -4.9% przy 128k), wiekszy udzial PL to gra o sumie zerowej.
 Szczegoly: `docs/wyniki/v02-wnioski.md`. Kandydaci: `artifacts/kandydaci-v02/` (SHA256SUMS).
+
+## 2026-12-08 - v0.2, runda 5 (priorytet PL)
+
+Runda 5: 8 rodzicow 64k i 8 dzieci 128k; udzial PL 35 / 42 / 50% z rozszerzona pula PL, potem EU, NFD i notacja przy PL 42%.
+L_nl odtworzony bit w bit (2bd3fd60), paczka wynikow sha256 489c19a2a6c487be6f532ede001059e52c76d26a17fc9ee9cbf5bae581cdd6ac.
+Regula: PL >= v0.1 przy rownym rozmiarze, potem najlepsza srednia z 7 osi. Formalnie wygrywal P42_nfd0 (64k 4,0640), ale po tescie NFD decyzja: zwyciezca **P42** (PL 42%, pule ext, nfd 0,2): 64k 4,0330 (+4,66% vs v0.1, PL +0,74%, EN -3,62%, CODE -4,62%, MATH -1,51%, sha 8faa6ea4), 128k sha a47c674c. Przy rownym slowniku (128k vs v0.1 128k): +5,56%, PL +0,48%, EN -3,68%, CODE -4,45%, MATH -1,71% (regresy sa tez przy 128k). P42 kosztuje 0,77% sredniej wzgledem P42_nfd0 na dev w NFC. L_nl ma wyzsza srednia, ale PL -5,22% przy 64k. NFD 0 bije 0,1 i 0,2 na obecnym zbiorze dev (NFC), ale na PL w NFD traci ok. 24-26% B/tok (v0.1 i P42 domyslny ok. 2%; brak normalizera w kazdym tokenizerze): P42_nfd0 odpada (brak gwarancji NFC); EU 10% i notacja 5% bez zysku.
+Bramki a-f i B OK, superwordy >8: 0. Prog rozlacznosci: rundy z MAX_SHARED_FRAC=0.1 (nakladanie dokumentow 0, ale 7,9% dlugich linii dev >= 80 znakow jest w treningu, glownie boilerplate kodu i matematyki); kontrola przecieku `artifacts/r5/leak_check/`: ok. 10% dokumentow dev w pl_finepdfs_edu i pl_fineweb2_late ma taka linie, po usunieciu delty PL przesuwaja sie najwyzej o 0,018 pp (P42 vs v0.1 +0,736 -> +0,741, vs L_nl +6,283 -> +6,268), wiec przewaga ext nie jest przeciekiem.
+Bliźniak bez superwordow P42_ns zbudowany (`remote/grid_r5n.json`, `artifacts/r5n/x/results`, tgz sha256 76d68bcf57441fd0b11296c6b6f895005815bfc8e05cf94097a81c33c1ff28e5, tokenizer sha 20ca11a6, scope none, vocab 65536, bramki twarde OK, srednia 7 osi 3,5658, -7,46% vs v0.1). Pierwsza proba P42_nfd0_ns porzucona po wyniku NFD; jedno ponowne uruchomienie padlo, bo nie ustawiono MAX_SHARED_FRAC=0.1.
+Dalej: E-007, A/B na modelu od 2026-12-08 ok. 12:50 na 4x A100 (ramiona v0.1-64k, L_nl, P42, P42ns, ours-nosuper64; pary przy rownych krokach ours-nosuper64:v0.1-64k i P42ns:P42), wyniki w toku.
+Szczegoly: `docs/wyniki/v02-r5-summary.md`.
