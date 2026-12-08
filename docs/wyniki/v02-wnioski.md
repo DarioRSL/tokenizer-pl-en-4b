@@ -41,13 +41,30 @@ Pelne tabele: `v02-r1-summary.md`, `v02-r2-summary.md`.
 
 ## Kandydaci na czwartek
 
-| kandydat | wynik 7 osi | uwagi |
-|---|---:|---|
-| L_nl_128k | 4.5215 | najlepsza srednia; spelnia limit 8 i zakaz wciec/2+ spacji, czyste ciagi nowych linii dozwolone |
-| L_nl_PL40_128k | 4.5094 | -0.27% sredniej, PL +1.0 pp lepiej |
-| L_nl (64k) | 4.1125 | wariant 64k tej samej rodziny |
+Porownanie przy rownym rozmiarze slownika (128k wzgledem v0.1 128k, bootstrap parowany 2000; `artifacts/kandydaci-v02/vs_v01_128k.md`):
 
-Wszystkie: bramki a-f OK, B1 0, B2 0, superwordy >8 tokenow bazy 0.
+| kandydat | wynik | vs v0.1 128k [95%] | PL | EN | CODE | EU | MATH | CHAT | NOTATION |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| L_nl_128k | 4.5215 | +7.60% [+7.36; +7.83] | -4.87 | -1.76 | -2.62 | +45.93 | -0.38 | +16.22 | +24.92 |
+| L_nl_PL40_128k | 4.5094 | +7.31% [+7.07; +7.55] | -3.89 | -2.56 | -3.24 | +45.65 | -0.73 | +15.60 | +24.73 |
+| L_strict_128k | 4.4711 | +6.40% [+6.15; +6.63] | -6.03 | -1.76 | -4.46 | +45.91 | -3.14 | +14.68 | +23.88 |
+
+64k (wzgledem v0.1 64k): L_nl 4.1125 (+6.73% [+6.50; +6.95]), L_strict 4.0701 (+5.63%).
+Rodzina L_nl 64k/96k/128k jest zagniezdzona (slownik 64k jest prefiksem 96k, 96k prefiksem 128k; sprawdzone).
+
+Roznice parowane: nlruns wzgledem L -0.08% [-0.08; -0.07]; litera zasady wzgledem R -1.11% [-1.14; -1.09];
+PL40 wzgledem L_nl -0.28% [-0.29; -0.27]; superwordy 3/8 wzgledem L_nl +0.13% [+0.12; +0.14] (64k), przy 128k -0.04%.
+
+Zgodnosc z zasada: bramki a-f OK, B1 0, B2 0, superwordy >8 tokenow bazy 0 we wszystkich. L_nl ma 5 (128k: 6)
+superwordow z samych nowych linii (np. `\n\n`), ktore lamia litere zakazu "nigdy przez nowa linie";
+L_strict ma 0 i kosztuje 1.1%. To decyzja interpretacji zasady.
+
+Zastrzezenia:
+- Zysk na PL wzgledem v0.1 64k (+4.5% dla 128k) bierze sie z rozmiaru slownika, nie z miksu: przy rownym rozmiarze
+  PL, EN, CODE i MATH maja regres w kazdym kandydacie.
+- Dev EU, CHAT i NOTATION pochodzi z tych samych zrodel co nowe pule treningowe (rozlaczne dokumenty, ten sam rozklad).
+  +46% EU i +25% NOTATION to gorna granica dla ukrytego benchu; straty PL/EN/CODE raczej sie przeniosa.
+- Zaden kandydat v0.2 nie byl testowany na modelu (E-005 dotyczy v0.1-pochodnych): konflikt kompresja vs jakosc otwarty.
 
 ## Otwarte
 - Konflikt kompresja vs jakosc modelu (E-005: bez superwordow model o 4% lepszy BPB).
