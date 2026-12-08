@@ -48,7 +48,7 @@ export E005_STOP_FILE="$ROOT/STOP"
 export E005_TOKENS_PER_RUN="${E005_TOKENS_PER_RUN:-343000000}"   # 1,5 GB / 4,37 B/tok (Ania, najwiecej tokenow); po tokenizacji status.py bierze prawdziwe meta.json
 NGPU=$(nvidia-smi -L 2>/dev/null | wc -l | tr -d ' ')
 [ "$NGPU" -ge 1 ] || { say "brak GPU (nvidia-smi)"; exit 1; }
-GPU_MEM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
+GPU_MEM_MB=$(nvidia-smi --id=0 --query-gpu=memory.total --format=csv,noheader,nounits | tr -d " ")  # --id=0 zamiast | head -1: head zamyka potok, przy pipefail SIGPIPE (exit 141)
 PILOT="${E005_PILOT:-auto}"; [ "$PILOT" = "auto" ] && { [ "$NGPU" -ge 3 ] && PILOT=1 || PILOT=0; }   # pilot = 6 zadan po 1/4 przebiegu: tani od 3 kart
 if [ "$PILOT" = "1" ] && [ ! -f "$ROOT/lr.txt" ] && [[ " $TOKENIZERS $REF " != *" ours-def64 "* || " $TOKENIZERS $REF " != *" ania-tok64k "* ]]; then
   say "pilot LR jest zaszyty na ramionach ours-def64 i ania-tok64k, ktorych nie ma w tej liscie: ustaw E005_PILOT=0 (LR 1e-3 jak w E-005) albo wpisz LR do \$ROOT/lr.txt. Przerywam przed platna praca."; exit 1
