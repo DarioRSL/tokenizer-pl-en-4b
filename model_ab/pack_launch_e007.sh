@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Paczka startowa E-007 (bez kluczy): dowolna lista ramion (nazwa=sciezka do tokenizer.json) + manifesty danych tokenizerow (kontrola rozlacznosci).
-# Wynik: artifacts/e007-launch/{tokenizers,manifests,bundle.tgz,SHA256SUMS}; nieudane pakowanie nie niszczy poprzedniej paczki.
+# Wynik: artifacts/${E005_TAG:-e007}-launch/{tokenizers,manifests,bundle.tgz,SHA256SUMS}; nieudane pakowanie nie niszczy poprzedniej paczki.
 # Uzycie:
 #   ARMS="v0.1-64k=/abs/v01/tokenizer.json L_nl=/abs/L_nl/tokenizer.json R5-win=/abs/.. R5-win-nosuper=/abs/.." \
 #   MANIFESTS="/abs/data/manifest.json /abs/tokenizer-v02/data/manifest_v02.json ..." model_ab/pack_launch_e007.sh
@@ -20,7 +20,7 @@ seen=" "; for a in $ARMS; do
 done
 MARGS=(); for m in $MANIFESTS; do [ -f "$m" ] || { echo "brak manifestu: $m"; exit 1; }; MARGS+=(--manifest "$m"); done
 PYTHONPATH=. "$PY" -m model_ab.disjoint --spec "$SPEC" "${MARGS[@]}"   # blad = przerwanie przed pakowaniem
-FINAL=artifacts/e007-launch; OUT="$FINAL.tmp"; rm -rf "$OUT"; mkdir -p "$OUT/tokenizers" "$OUT/manifests"
+FINAL="artifacts/${E005_TAG:-e007}-launch"; OUT="$FINAL.tmp"; rm -rf "$OUT"; mkdir -p "$OUT/tokenizers" "$OUT/manifests"
 for a in $ARMS; do cp "${a#*=}" "$OUT/tokenizers/${a%%=*}.json"; done
 i=0; for m in $MANIFESTS; do i=$((i + 1)); cp "$m" "$OUT/manifests/m$i-$(basename "$m")"; done
 ( cd "$OUT" && shasum -a 256 tokenizers/*.json manifests/*.json > SHA256SUMS )

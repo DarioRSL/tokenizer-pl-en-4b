@@ -40,6 +40,35 @@ class ModelShape:
         return base + attn
 
 
+# Presety rozmiaru modelu (E005_MODEL). "30m" = dokladnie domyslne wartosci train.py / model.Config / ModelShape (E-005, E-007), wiec bez flag.
+# "125m" = GPT-2-small-like (768/12/12), d_ff 2048: MLP SwiGLU ma 3 macierze d x d_ff = 4,72M na warstwe, tyle co GELU 2 x 768 x 3072 w GPT-2.
+# LR: 1e-3 przy d=512 (E-005 pilot) skalowany ~1/szerokosc daje 6,7e-4 przy d=768; 6e-4 to tez wartosc GPT-2 small (AdamW 0,9/0,95), bez pilota.
+PRESETS: dict[str, dict] = {
+    "30m": {"d_model": 512, "n_layers": 8, "n_heads": 8, "d_ff": 1792, "lr": "1e-3"},
+    "125m": {"d_model": 768, "n_layers": 12, "n_heads": 12, "d_ff": 2048, "lr": "6e-4"},
+}
+
+
+def preset(name: str) -> dict:
+    if name not in PRESETS:
+        raise ValueError(f"nieznany preset modelu {name!r} (znane: {', '.join(PRESETS)})")
+    return PRESETS[name]
+
+
+def preset_shape(name: str, vocab: int = 65_536) -> ModelShape:
+    p = preset(name)
+    return ModelShape(d_model=p["d_model"], n_layers=p["n_layers"], n_heads=p["n_heads"], d_ff=p["d_ff"], vocab=vocab)
+
+
+def preset_args(name: str) -> str:
+    """Flagi dla train.py / bench_speed.py. Preset bazowy ("30m") nie dodaje flag: zachowanie identyczne jak w E-005/E-007."""
+    if name == "30m":
+        preset(name)
+        return ""
+    p = preset(name)
+    return f"--d-model {p['d_model']} --n-layers {p['n_layers']} --n-heads {p['n_heads']} --d-ff {p['d_ff']}"
+
+
 def tokens_per_byte(bpt: dict[str, float], mix: dict[str, float] = MIX) -> float:
     """Tokeny na bajt mieszanki = suma udzialow bajtowych / (B/tok domeny). Srednia harmoniczna B/tok."""
     tot = sum(mix.values())
@@ -76,3 +105,13 @@ def queue_schedule(durations: list[float], n: int, start_loads: list[float] | No
         plan[i].append((j, t, t + d))
         heapq.heappush(free, (t + d, i))
     return max(t for t, _ in free), plan
+
+
+if __name__ == "__main__":  # python -m model_ab.budget {args|lr} <preset>: uzywane przez run_all.sh (blad = exit 1 przed platna praca)
+    import sys
+
+    try:
+        what, name = sys.argv[1], sys.argv[2]
+        print({"args": preset_args, "lr": lambda n: preset(n)["lr"]}[what](name))
+    except (ValueError, KeyError, IndexError) as e:
+        raise SystemExit(f"uzycie: python -m model_ab.budget {{args|lr}} <preset>; {e}")

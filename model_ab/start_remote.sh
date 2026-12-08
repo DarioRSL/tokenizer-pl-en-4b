@@ -7,6 +7,8 @@
 #      (pomija calib, jesli CALIB_DONE juz jest). Wymiana pliku tokenizera po wgraniu paczki: E005_REUPLOAD=1 przed wywolaniem (nadpisuje /workspace/$TAG-bundle).
 # E-007 (inne ramiona): E005_TAG=e007 (katalog paczki artifacts/e007-launch, sesja tmux e007, /workspace/e007*), E005_TOKENIZERS="v0.1-64k L_nl ...", E005_REF_TOKENIZERS (tylko tokenizacja),
 #   E005_EQSTEPS="X:P" (kontrola rownych krokow), E005_PILOT=0 (LR 1e-3 jak w E-005), E005_SEEDS, E005_CONTRASTS "a:b c:d" - wszystko przechodzi na pod.
+# E-008 (skala): dodatkowo E005_MODEL=125m (preset rozmiaru, patrz budget.PRESETS), E005_SPEC=<sciezka NA PODZIE do data_spec_e008.json>, E005_BUDGET_GB=4.4 (tylko prognozy calib; rozmiar korpusu = budget_bytes w specyfikacji),
+#   E005_LR (nadpisanie LR presetu), E005_BUDGET_BYTES (nadpisanie budzetu korpusu), E005_OVERHEAD_H (start przed trenowaniem w h, domyslnie 0,75; dla E-008 ok. 1,0).
 # Wymaga: artifacts/${E005_TAG:-e005}-launch/ (model_ab/pack_launch.sh), ~/.config/vast_ai_fabryka.key, ~/.config/vast_pod_fabryka.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,7 +27,7 @@ if [ "${E005_REUPLOAD:-0}" = "1" ] || ! "${SSH[@]}" test -f /workspace/$TAG-bund
   echo "paczka wgrana, sha256 OK: $LOCAL"
 fi
 # zmienne eksperymentu przechodza na pod tylko gdy ustawione (puste = domyslne run_all.sh); wartosci w cudzyslowach, bez znakow ' i "
-PASS=""; for v in E005_TOKENIZERS E005_REF_TOKENIZERS E005_EQSTEPS E005_PILOT E005_SEEDS E005_CONTRASTS; do [ -n "${!v:-}" ] && PASS="$PASS $v=\"${!v}\""; done
+PASS=""; for v in E005_TOKENIZERS E005_REF_TOKENIZERS E005_EQSTEPS E005_PILOT E005_SEEDS E005_CONTRASTS E005_MODEL E005_LR E005_SPEC E005_BUDGET_BYTES E005_TOKENS_PER_RUN E005_OVERHEAD_H; do [ -n "${!v:-}" ] && PASS="$PASS $v=\"${!v}\""; done
 EXTRA=""; [ -f "$L/tokenizers/ours-def128.json" ] && EXTRA="ours-def128"
 "${SSH[@]}" "tmux kill-session -t $TAG 2>/dev/null; rm -f /workspace/$TAG/STOP; tmux new-session -d -s $TAG -c /workspace/$TAG-bundle \
   'E005_BUNDLE=/workspace/$TAG-bundle E005_ROOT=/workspace/$TAG E005_PHASE=$PHASE E005_USD_PER_H=$USDH E005_USD_LIMIT=$LIMIT E005_START_EPOCH=$START E005_BUDGET_GB=${E005_BUDGET_GB:-1.4} E005_SELF_DESTRUCT=0$PASS E005_EXTRA_TOKENIZERS=\"$EXTRA\" bash model_ab/run_all.sh 2>&1 | tee -a /workspace/$TAG/logs-tmux.log; echo KONIEC-RUN_ALL; sleep 36000'"

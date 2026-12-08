@@ -21,6 +21,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--micro-bs", default="16", help="jedna wartosc albo lista od najwiekszej, np. 32,16,8,4 (pierwsza bez OOM)")
     ap.add_argument("--vocab", type=int, default=65536)
+    ap.add_argument("--d-model", type=int, default=512, help="rozmiar modelu jak w train.py (preset z run_all.sh: python -m model_ab.budget args <preset>)")
+    ap.add_argument("--n-layers", type=int, default=8)
+    ap.add_argument("--n-heads", type=int, default=8)
+    ap.add_argument("--d-ff", type=int, default=1792)
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--peak-tflops", type=float, default=0.0, help="szczyt bf16 danego GPU do obliczenia MFU (opcjonalnie)")
     ap.add_argument("--budget-gb", type=float, default=1.5)
@@ -29,7 +33,7 @@ def main() -> None:
     ap.add_argument("--json", default="", help="zapisz wynik (tok/s, pamiec, prognoza) do pliku JSON")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
-    cfg = Config(vocab=a.vocab)
+    cfg = Config(vocab=a.vocab, d_model=a.d_model, n_layers=a.n_layers, n_heads=a.n_heads, d_ff=a.d_ff)
 
     def measure(mbs: int) -> tuple[float, float]:
         model = LM(cfg).to(dev)
@@ -71,7 +75,7 @@ def main() -> None:
     if not chosen:
         raise SystemExit("zaden micro-bs sie nie miesci w pamieci")
     a.micro_bs = chosen
-    shape = ModelShape(vocab=a.vocab)
+    shape = ModelShape(d_model=a.d_model, n_layers=a.n_layers, n_heads=a.n_heads, d_ff=a.d_ff, vocab=a.vocab)
     fl_tok = shape.train_flops_per_token()
     mfu = tok_s * fl_tok / (a.peak_tflops * 1e12) if a.peak_tflops else float("nan")
     print(f"urzadzenie={dev} micro_bs={a.micro_bs} tok/s={tok_s:,.0f} MFU={mfu:.3f} pamiec_szczyt={mem:.1f} GiB")
@@ -84,7 +88,7 @@ def main() -> None:
         import json
         from pathlib import Path
         Path(a.json).write_text(json.dumps({"device": dev, "vocab": a.vocab, "micro_bs": a.micro_bs, "tok_s_per_gpu": tok_s, "mfu": mfu,
-                                            "mem_gib": mem, "n_gpu": a.n_gpu, "bf16": dev == "cuda", "compiled": dev == "cuda" and not a.no_compile,
+                                            "mem_gib": mem, "model": {"d_model": a.d_model, "n_layers": a.n_layers, "n_heads": a.n_heads, "d_ff": a.d_ff}, "n_gpu": a.n_gpu, "bf16": dev == "cuda", "compiled": dev == "cuda" and not a.no_compile,
                                             "torch": torch.__version__, "forecast_hours": hours, "one_run_hours": one_run_h,
                                             "run_hours_128k": hours128}))
     if a.vocab > 100_000:

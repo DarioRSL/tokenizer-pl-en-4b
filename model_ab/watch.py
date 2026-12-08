@@ -21,7 +21,7 @@ from pathlib import Path
 GPU_PHASES = {"calib", "pilot", "train"}
 IDLE_UTIL = 10.0
 STALE_S = 20 * 60
-DATA_MAX_S = 90 * 60
+DATA_MAX_S = int(os.environ.get("E005_DATA_MAX_MIN", "90")) * 60   # E-008 (4,4 GB, ok. 3x E-007): ok. 35-45 min wg skalowania, 90 nadal wystarcza
 COST_FRAC = 0.90
 
 
@@ -81,7 +81,7 @@ def decide(state: State, now: float, inst: dict | None, status: dict | None, ssh
     if phase == "data":
         state.data_since = state.data_since or now
         if now - state.data_since > DATA_MAX_S:
-            return 8, f"faza data trwa {int((now - state.data_since) / 60)} min (> 90)"
+            return 8, f"faza data trwa {int((now - state.data_since) / 60)} min (> {DATA_MAX_S // 60})"
     else:
         state.data_since = 0.0
     return None, "ok"

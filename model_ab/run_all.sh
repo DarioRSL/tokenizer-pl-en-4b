@@ -19,6 +19,8 @@
 #      X i P musza byc w E005_TOKENIZERS albo E005_REF_TOKENIZERS, X ma miec WIECEJ krokow niz P; kolejka: najpierw rowne bajty, kontrole na koncu)
 #   E005_REF_TOKENIZERS (ramiona tylko TOKENIZOWANE, nie trenowane w rownych bajtach: ich przebiegi bierzemy z wczesniejszego eksperymentu; potrzebne jako X/P w EQSTEPS)
 #   E005_CONTRASTS ("a:b c:d": kontrasty glowne dla analyze.py; domyslnie zestaw E-005)
+#   E005_MODEL ("30m" = domyslny model E-005/E-007 bez zmian | "125m" = GPT-2-small-like 768/12/12/2048, E-008; presety w model_ab/budget.py; nieznany = blad przed platna praca)
+#   E005_LR (nadpisanie LR presetu: 30m 1e-3, 125m 6e-4)   E005_BUDGET_BYTES (nadpisuje budget_bytes ze specyfikacji korpusu, np. po NIEDOBORZE puli)
 #   E005_START_EPOCH (opcjonalnie: czas startu instancji z vastai, domyslnie pierwsze uruchomienie tego skryptu)
 # Obserwowalnosc: $ROOT/status.json (co minute, model_ab/status.py), $ROOT/phase.json, logi w $ROOT/logs/*.log.
 # Straznik kosztu (status.py): plik $ROOT/SKIP_EXTRA (bez 128k) i $ROOT/STOP (train.py zapisuje ckpt i konczy; nowe przebiegi nie startuja).
@@ -44,12 +46,16 @@ setphase() { printf '{"phase": "%s", "detail": "%s", "ts": %s}\n' "$1" "${2:-}" 
 trap 'rc=$?; [ "$rc" -ne 0 ] && ! grep -q "\"stopped\"" "$ROOT/phase.json" 2>/dev/null && setphase failed "exit $rc"; true' EXIT
 [ -f "$ROOT/START_TS" ] || echo "${E005_START_EPOCH:-$(date +%s)}" > "$ROOT/START_TS"
 BUDGET_GB="${E005_BUDGET_GB:-1.5}"
+MODEL="${E005_MODEL:-30m}"   # preset rozmiaru modelu: flagi rozmiaru dla train.py i bench_speed (puste dla 30m = zachowanie E-005/E-007), blad = koniec przed platna praca
+MODEL_ARGS="$(python3 -m model_ab.budget args "$MODEL")" || { say "zly E005_MODEL='$MODEL'"; exit 1; }
+LR_DEFAULT="${E005_LR:-$(python3 -m model_ab.budget lr "$MODEL")}"
 export E005_STOP_FILE="$ROOT/STOP"
-export E005_TOKENS_PER_RUN="${E005_TOKENS_PER_RUN:-343000000}"   # 1,5 GB / 4,37 B/tok (Ania, najwiecej tokenow); po tokenizacji status.py bierze prawdziwe meta.json
+export E005_TOKENS_PER_RUN="${E005_TOKENS_PER_RUN:-$(python3 -c "print(int(${BUDGET_GB}e9 / 4.37))")}"   # budzet / 4,37 B/tok (Ania, najwiecej tokenow; 1,5 GB = 343 M); po tokenizacji status.py bierze prawdziwe meta.json
 NGPU=$(nvidia-smi -L 2>/dev/null | wc -l | tr -d ' ')
 [ "$NGPU" -ge 1 ] || { say "brak GPU (nvidia-smi)"; exit 1; }
 GPU_MEM_MB=$(nvidia-smi --id=0 --query-gpu=memory.total --format=csv,noheader,nounits | tr -d " ")  # --id=0 zamiast | head -1: head zamyka potok, przy pipefail SIGPIPE (exit 141)
-PILOT="${E005_PILOT:-auto}"; [ "$PILOT" = "auto" ] && { [ "$NGPU" -ge 3 ] && PILOT=1 || PILOT=0; }   # pilot = 6 zadan po 1/4 przebiegu: tani od 3 kart
+PILOT="${E005_PILOT:-auto}"; [ "$PILOT" = "auto" ] && { [ "$NGPU" -ge 3 ] && [ "$MODEL" = "30m" ] && PILOT=1 || PILOT=0; }   # pilot = 6 zadan po 1/4 przebiegu: tani od 3 kart; siatka LR pilota jest dla 30m, inne presety maja LR z presetu
+[ "$PILOT" = "1" ] && [ "$MODEL" != "30m" ] && { say "pilot LR ma siatke dla 30m, a E005_MODEL=$MODEL: ustaw E005_PILOT=0 (LR z presetu albo E005_LR)"; exit 1; }
 if [ "$PILOT" = "1" ] && [ ! -f "$ROOT/lr.txt" ] && [[ " $TOKENIZERS $REF " != *" ours-def64 "* || " $TOKENIZERS $REF " != *" ania-tok64k "* ]]; then
   say "pilot LR jest zaszyty na ramionach ours-def64 i ania-tok64k, ktorych nie ma w tej liscie: ustaw E005_PILOT=0 (LR 1e-3 jak w E-005) albo wpisz LR do \$ROOT/lr.txt. Przerywam przed platna praca."; exit 1
 fi
@@ -70,7 +76,7 @@ for pair in ${E005_EQSTEPS:-}; do   # walidacja par X:P przed jakakolwiek platna
     || { say "zla para E005_EQSTEPS '$pair' (X:P, oba w E005_TOKENIZERS lub E005_REF_TOKENIZERS)"; exit 1; }
 done
 export E005_EQSTEPS="${E005_EQSTEPS:-}"
-say "GPU: $NGPU x ${GPU_MEM_MB} MB, pilot=$PILOT; bundle=$BUNDLE root=$ROOT"
+say "GPU: $NGPU x ${GPU_MEM_MB} MB, pilot=$PILOT, model=$MODEL ($MODEL_ARGS), lr domyslny $LR_DEFAULT; bundle=$BUNDLE root=$ROOT"
 
 # --- preflight samozniszczenia: ma zawiesc TERAZ, nie po macierzy (wtedy instancja liczylaby oplate) ----------
 if [ "${E005_SELF_DESTRUCT:-0}" = "1" ]; then
@@ -96,7 +102,7 @@ data_phase() {
   python -m model_ab.disjoint --spec "$SPEC" "${MAN[@]}" | tee -a "$LOG"   # blad = przerwanie (set -e)
   if [ ! -f "$ROOT/corpus/manifest.json" ]; then
     say "budowa korpusu (pobieranie strumieniowe z HF, bez gated)"
-    python -m model_ab.build_corpus --spec "$SPEC" --out "$ROOT/corpus" 2>&1 | tee -a "$LOG"
+    python -m model_ab.build_corpus --spec "$SPEC" --out "$ROOT/corpus" ${E005_BUDGET_BYTES:+--budget-bytes "$E005_BUDGET_BYTES"} 2>&1 | tee -a "$LOG"
   fi
   say "tokenizacja (rownolegle po tokenizerach, kontrola decode(encode(x))==x co 50. dokument)"
   local pids=() prc=0 pid
@@ -128,7 +134,7 @@ PY
 }
 
 # --- 2. macierz na N GPU --------------------------------------------------------------------------
-LR="1e-3"; [ -f "$ROOT/lr.txt" ] && LR="$(cat "$ROOT/lr.txt")"
+LR="$LR_DEFAULT"; [ -f "$ROOT/lr.txt" ] && LR="$(cat "$ROOT/lr.txt")"
 mbs_for() { # $1 = tokenizer: micro-bs zmierzony w calib (pierwszy bez OOM), a bez calib regula wg pamieci karty (logity 128k = 2x pamieci)
   local f="$ROOT/calib64.json"; case "$1" in *128*) f="$ROOT/calib128.json";; esac
   local m; m=$(python3 -c "import json,sys;print(json.load(open('$f'))['micro_bs'])" 2>/dev/null || true)
@@ -141,7 +147,7 @@ train_job() { # $1 = gpu, $2 = tokenizer, $3 = seed, $4.. = dodatkowe argumenty 
   local name="${E005_RUN_NAME:-$t}" out="$ROOT/runs/${E005_RUN_NAME:-$t}/s$s"
   local mbs; mbs=$(mbs_for "$t")
   CUDA_VISIBLE_DEVICES=$gpu python -m model_ab.train --prepared "$ROOT/tok/$t" --name "$name" --seed "$s" --out "$out" --lr "$LR" \
-    --micro-bs "$mbs" --compile --keep-weights --max-shards "$MAXSH" "$@" 2>&1 | tee -a "$ROOT/logs/train-$name-s$s.log"
+    --micro-bs "$mbs" --compile --keep-weights --max-shards "$MAXSH" $MODEL_ARGS "$@" 2>&1 | tee -a "$ROOT/logs/train-$name-s$s.log"
 }
 eq_job() { # kontrola rownych krokow: $1 = gpu, $2 = ramie X, $3 = partner P, $4 = ziarno
   E005_RUN_NAME="$2-eqsteps" train_job "$1" "$2" "$4" --steps-from "$ROOT/tok/$3" --partner "$3"
@@ -190,7 +196,7 @@ train_phase() {
 
 # --- 2a. pilot LR: 2 tokenizery (nasz i Ani, zeby dobor nie faworyzowal naszego) x 3 LR, 0,25 przebiegu (ziarno 0, poza macierza); 6 zadan na N kartach ----
 pilot_phase() {
-  [ "$PILOT" = "1" ] || { echo "1e-3" > "$ROOT/lr.txt"; say "pilot wylaczony (kart: $NGPU): LR 1e-3"; return 0; }
+  [ "$PILOT" = "1" ] || { echo "$LR_DEFAULT" > "$ROOT/lr.txt"; LR="$LR_DEFAULT"; say "pilot wylaczony (kart: $NGPU): LR $LR_DEFAULT (model $MODEL)"; return 0; }
   [ -f "$ROOT/lr.txt" ] && { say "lr.txt istnieje: $(cat "$ROOT/lr.txt")"; return 0; }
   setphase pilot "dobor LR {5e-4,1e-3,2e-3} na 2 tokenizerach"
   local mbs; mbs=$(mbs_for ours-def64)
@@ -200,7 +206,7 @@ pilot_phase() {
   for j in "${jobs[@]}"; do
     set -- $j; t=$1; lr=$2; local g=$((i % NGPU)); i=$((i + 1))
     ( [ -f "$ROOT/pilot/$t/lr$lr/DONE" ] || CUDA_VISIBLE_DEVICES=$g python -m model_ab.train --prepared "$ROOT/tok/$t" --name "pilot-$t" --seed 0 \
-        --out "$ROOT/pilot/$t/lr$lr" --lr "$lr" --micro-bs "$mbs" --compile --max-shards "$nshards" --eval-points 0 2>&1 | tee -a "$ROOT/logs/pilot-$t-$lr.log" ) &
+        --out "$ROOT/pilot/$t/lr$lr" --lr "$lr" --micro-bs "$mbs" --compile --max-shards "$nshards" $MODEL_ARGS --eval-points 0 2>&1 | tee -a "$ROOT/logs/pilot-$t-$lr.log" ) &
     [ $((i % NGPU)) -eq 0 ] && wait
   done
   wait
@@ -261,10 +267,12 @@ deliver_phase() {
 calib_phase() {  # JEDNA karta (0), kilka minut na losowych tokenach: CUDA, bf16, torch.compile, micro-bs bez OOM i tok/s (64k i 128k), rownolegle z danymi
   python -c "import torch; assert torch.cuda.is_available(); print('torch', torch.__version__, 'cuda', torch.version.cuda, 'bf16', torch.cuda.is_bf16_supported())" 2>&1 | tee -a "$LOG"
   rm -f "$ROOT/CALIB_DONE" "$ROOT/CALIB_FAILED"
-  CUDA_VISIBLE_DEVICES=0 python -m model_ab.bench_speed --micro-bs 32,16,8,4 --n-gpu "$NGPU" --budget-gb "$BUDGET_GB" --json "$ROOT/calib64.json" ${E005_PEAK_TFLOPS:+--peak-tflops $E005_PEAK_TFLOPS} 2>&1 | tee -a "$ROOT/logs/calib.log" | tee -a "$LOG" \
+  CUDA_VISIBLE_DEVICES=0 python -m model_ab.bench_speed --micro-bs 32,16,8,4 --n-gpu "$NGPU" --budget-gb "$BUDGET_GB" $MODEL_ARGS --json "$ROOT/calib64.json" ${E005_PEAK_TFLOPS:+--peak-tflops $E005_PEAK_TFLOPS} 2>&1 | tee -a "$ROOT/logs/calib.log" | tee -a "$LOG" \
     || { touch "$ROOT/CALIB_FAILED"; say "calib 64k NIE przeszla"; return 1; }
-  CUDA_VISIBLE_DEVICES=0 python -m model_ab.bench_speed --micro-bs 16,8,4,2 --vocab 131072 --n-gpu "$NGPU" --budget-gb "$BUDGET_GB" --steps 15 --json "$ROOT/calib128.json" 2>&1 | tee -a "$ROOT/logs/calib.log" | tee -a "$LOG" \
-    || say "calib 128k nie przeszla (pamiec?) - ramie 128k do wylaczenia (SKIP_EXTRA)"
+  if [ -n "$EXTRA" ]; then   # calib 128k tylko gdy jest ramie informacyjne 128k (E-008: brak, oszczednosc minut na karcie 0)
+    CUDA_VISIBLE_DEVICES=0 python -m model_ab.bench_speed --micro-bs 16,8,4,2 --vocab 131072 --n-gpu "$NGPU" --budget-gb "$BUDGET_GB" --steps 15 $MODEL_ARGS --json "$ROOT/calib128.json" 2>&1 | tee -a "$ROOT/logs/calib.log" | tee -a "$LOG" \
+      || say "calib 128k nie przeszla (pamiec?) - ramie 128k do wylaczenia (SKIP_EXTRA)"
+  fi
   [ -f "$ROOT/calib128.json" ] || touch "$ROOT/SKIP_EXTRA"
   touch "$ROOT/CALIB_DONE"
 }

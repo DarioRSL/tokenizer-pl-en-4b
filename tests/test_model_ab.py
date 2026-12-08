@@ -514,3 +514,87 @@ def test_corpus_manifest_reuse_check(tmp_path):
     a, b = man("a.json", "aa"), man("b.json", "aa")
     assert AN.check_corpus_manifests([a, b]) == []
     assert AN.check_corpus_manifests([a, man("c.json", "bb")]) and AN.check_corpus_manifests([a, man("d.json", "aa", "r2")])
+
+
+# --- E-008: presety rozmiaru modelu (E005_MODEL) ---------------------------------------------------------------
+
+def test_model_presets_30m_is_current_default_and_unknown_fails():
+    import re
+
+    assert BU.preset_args("30m") == ""  # bez flag = dokladnie zachowanie E-005/E-007
+    p = BU.preset("30m")
+    base = BU.ModelShape()
+    assert (p["d_model"], p["n_layers"], p["n_heads"], p["d_ff"]) == (base.d_model, base.n_layers, base.n_heads, base.d_ff)
+    src = (ROOT / "model_ab/train.py").read_text()   # domyslne wartosci argparse train.py to ten sam model i LR
+    for flag, key in (("d-model", "d_model"), ("n-layers", "n_layers"), ("n-heads", "n_heads"), ("d-ff", "d_ff")):
+        assert int(re.search(rf'"--{flag}", type=int, default=(\d+)', src).group(1)) == p[key]
+    assert float(re.search(r'"--lr", type=float, default=([0-9.e-]+)', src).group(1)) == float(p["lr"])
+    with pytest.raises(ValueError):
+        BU.preset("7m")
+    with pytest.raises(ValueError):
+        BU.preset_args("7m")
+
+
+def test_model_preset_125m_shape_params_and_cli():
+    import subprocess
+
+    assert BU.preset_args("125m") == "--d-model 768 --n-layers 12 --n-heads 12 --d-ff 2048"
+    s = BU.preset_shape("125m")
+    assert s.body_params() == 84_953_856 and s.total_params() == 135_285_504   # 64k slownik, tied embeddingi
+    assert 2.1 < s.train_flops_per_token() / BU.ModelShape().train_flops_per_token() < 2.2
+    run = lambda *a: subprocess.run([sys.executable, "-m", "model_ab.budget", *a], cwd=ROOT, capture_output=True, text=True)  # noqa: E731
+    r = run("args", "125m")
+    assert r.returncode == 0 and r.stdout.strip() == BU.preset_args("125m")
+    assert run("lr", "125m").stdout.strip() == "6e-4" and run("lr", "30m").stdout.strip() == "1e-3"
+    assert run("args", "7m").returncode != 0   # run_all.sh konczy sie przed platna praca
+
+
+def test_real_model_matches_preset_params():
+    pytest.importorskip("torch")
+    from model_ab.model import LM, Config
+
+    p = BU.preset("125m")
+    cfg = Config(vocab=1024, d_model=p["d_model"], n_layers=p["n_layers"], n_heads=p["n_heads"], d_ff=p["d_ff"])
+    body, total = LM(cfg).n_params()
+    s = BU.preset_shape("125m", vocab=1024)
+    assert body == s.body_params() == 84_953_856 and total == s.total_params()
+
+
+def test_train_cpu_dry_run_with_125m_preset(tmp_path):
+    """Pelny train.py na CPU z flagami presetu 125m (prawdziwy rozmiar modelu, maly slownik/ctx/dane): receptura trafia do results.json."""
+    pytest.importorskip("torch")
+    import numpy as np
+    from model_ab import analyze as AN
+    from model_ab import train as T
+
+    V = 512
+    prep = tmp_path / "prep"
+    (prep / "train").mkdir(parents=True)
+    (prep / "eval").mkdir()
+    rng = np.random.default_rng(0)
+    n_tok = 2000
+    rng.integers(1, V, n_tok).astype(np.uint32).tofile(prep / "train" / "shard-00000.bin")
+    (prep / "meta.json").write_text(json.dumps({"vocab": V, "tokenizer_sha256": "x", "shards": {"shard-00000": {"bytes": 8000, "docs": 10, "tokens": n_tok}}}))
+    ids = np.concatenate(([0], rng.integers(1, V, 150))).astype(np.uint32)
+    ids.tofile(prep / "eval" / "pl.bin")
+    (prep / "eval" / "pl.docs.json").write_text(json.dumps([{"id": "d0", "bytes": 600, "n_ids": 151}]))
+    out = tmp_path / "run"
+    argv = ["train.py", "--prepared", str(prep), "--name", "dry", "--seed", "1", "--out", str(out), "--device", "cpu",
+            "--ctx", "64", "--tokens-per-step", "256", "--micro-bs", "4", "--eval-points", "1", "--log-every", "1", "--ckpt-every", "0",
+            *BU.preset_args("125m").split(), "--lr", BU.preset("125m")["lr"]]
+    old = sys.argv
+    sys.argv = argv
+    try:
+        T.main()
+    finally:
+        sys.argv = old
+    res = json.loads((out / "results.json").read_text())
+    assert res["steps"] == 7 and (out / "DONE").exists()
+    assert res["n_params_body"] == 84_953_856 and res["n_params_total"] == 84_953_856 + V * 768
+    assert {k: res["config"][k] for k in ("d_model", "n_layers", "n_heads", "d_ff")} == {"d_model": 768, "n_layers": 12, "n_heads": 12, "d_ff": 2048}
+    assert res["args"]["lr"] == 6e-4
+    # analyze: presety w jednej analizie sa wykrywane jako rozna receptura (nie wolno mieszac 30M i 125M)
+    other = json.loads(json.dumps(res))
+    other["config"]["d_model"] = 512
+    assert AN.check_recipe({"a": {1: res}, "b": {1: other}})
+    assert AN.check_recipe({"a": {1: res}, "b": {1: json.loads(json.dumps(res))}}) == []

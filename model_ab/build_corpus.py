@@ -246,8 +246,12 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--forbidden-hashes", help="plik z sha256 tekstow (jeden na wiersz), ktorych nie wolno uzyc")
     ap.add_argument("--allow-shortfall", action="store_true")
+    ap.add_argument("--budget-bytes", type=int, default=0, help="nadpisuje budget_bytes ze specyfikacji (ponowna proba z mniejszym budzetem bez przepakowywania); 0 = ze specyfikacji")
     a = ap.parse_args()
-    m = build(json.loads(Path(a.spec).read_text()), Path(a.out), a.seed, a.forbidden_hashes, a.allow_shortfall)
+    spec = json.loads(Path(a.spec).read_text())
+    if a.budget_bytes:
+        spec["budget_bytes"] = a.budget_bytes
+    m = build(spec, Path(a.out), a.seed, a.forbidden_hashes, a.allow_shortfall)
     print(f"shardow: {m['n_shards']}, bajtow: {m['total_bytes']:,}, niedobory: {m['shortfall_bytes_by_domain']}")
 
 

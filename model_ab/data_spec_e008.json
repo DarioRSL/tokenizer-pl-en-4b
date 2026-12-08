@@ -1,0 +1,696 @@
+{
+  "_status": "SZKIC (E-008). Pochodna data_spec.json (E-005/E-007): ta sama mieszanka, ten sam eval, budzet 4,4 GB (ok. 1 mld tokenow P42 na przebieg) zamiast 1,4 GB. Pula kodu z 8 jezykow (833 MB surowych) nie wystarcza na 25% z 4,4 GB (1,1 GB), wiec dodano jezyki the-stack-smol-xl (wagi = rozmiar pliku w MB, jak w E-007); agent: dodane shardy SWE 00005 i 00006. Rewizje bez zmian. Tokenizery P42 i P42ns nie byly uczone na tych plikach (kontrola: model_ab/disjoint.py z manifestami z paczki).",
+  "budget_bytes": 4400000000,
+  "shard_bytes": 16000000,
+  "eval_bytes_per_domain": 3000000,
+  "mix": {
+    "pl": 35,
+    "en": 28,
+    "code": 25,
+    "agent": 7,
+    "math": 5
+  },
+  "domains": {
+    "pl": {
+      "train": [
+        {
+          "repo": "HuggingFaceFW/fineweb-2",
+          "file": "data/pol_Latn/train/003_00000.parquet",
+          "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+          "weight": 0.65
+        },
+        {
+          "repo": "HuggingFaceFW/finepdfs-edu",
+          "file": "data/pol_Latn/train/000_00005.parquet",
+          "revision": "9cfabe2127faca99b3d5c4dc6d1fcb397399ebde",
+          "weight": 0.35
+        }
+      ],
+      "eval": [
+        {
+          "repo": "HuggingFaceFW/fineweb-2",
+          "file": "data/pol_Latn/train/003_00001.parquet",
+          "revision": "af9c13333eb981300149d5ca60a8e9d659b276b9",
+          "weight": 0.65
+        },
+        {
+          "repo": "HuggingFaceFW/finepdfs-edu",
+          "file": "data/pol_Latn/train/000_00006.parquet",
+          "revision": "9cfabe2127faca99b3d5c4dc6d1fcb397399ebde",
+          "weight": 0.35
+        }
+      ]
+    },
+    "en": {
+      "train": [
+        {
+          "repo": "HuggingFaceFW/fineweb-edu",
+          "file": "sample/100BT/005_00000.parquet",
+          "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9"
+        }
+      ],
+      "eval": [
+        {
+          "repo": "HuggingFaceFW/fineweb-edu",
+          "file": "sample/100BT/006_00000.parquet",
+          "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9"
+        }
+      ]
+    },
+    "math": {
+      "train": [
+        {
+          "repo": "HuggingFaceTB/finemath",
+          "file": "finemath-4plus/train-00040-of-00064.parquet",
+          "text_col": "text",
+          "revision": "e92b25a616738fe95dc186b64dfb19f9c8525594"
+        }
+      ],
+      "eval": [
+        {
+          "repo": "HuggingFaceTB/finemath",
+          "file": "finemath-4plus/train-00041-of-00064.parquet",
+          "text_col": "text",
+          "revision": "e92b25a616738fe95dc186b64dfb19f9c8525594"
+        }
+      ]
+    },
+    "code": {
+      "_uwaga": "OTWARTA DECYZJA: Python z codeparrot (nasz trening i test) nalezy do rodziny github-code uzytej przez Anie i v8, wiec go nie uzywamy. the-stack-smol-xl: Ania uzyla innych jezykow (rust, ts, go, sql, shell, kotlin, dart, dockerfile, makefile, proto, r), nie python/js/java/c/c++/c#/php/ruby. Surowa pula tych 8 jezykow to ok. 833 MB JSON, po filtrze licencji (permisywne, jak u Ani) i dlugosci zostanie mniej niz potrzebne ok. 750 MB treningu + eval przy 3 GB: build_corpus konczy sie wtedy bledem NIEDOBOR zanim zacznie sciagac PL/EN (code jest budowany pierwszy). Format data.json (JSONL z polami content, max_stars_repo_licenses) potwierdzony tylko z kodu Ani, nie pobierano.",
+      "train": [
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/python/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 96,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/javascript/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 150,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/java/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 80,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/c/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 141,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/c++/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 164,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/c-sharp/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 83,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/php/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 71,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/ruby/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 48,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/typescript/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 92,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/go/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 115,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/rust/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 160,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/kotlin/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 47,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/scala/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 75,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/sql/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 167,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/shell/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 38,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/lua/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 99,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/dart/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 88,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/perl/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 110,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/powershell/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 82,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/r/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 91,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/groovy/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 73,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/haskell/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 89,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/makefile/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 60,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/dockerfile/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 29,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/cmake/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 50,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        }
+      ],
+      "eval": [
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/python/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 1,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/javascript/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 1,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        },
+        {
+          "repo": "bigcode/the-stack-smol-xl",
+          "file": "data/java/data.json",
+          "kind": "json",
+          "text_col": "content",
+          "weight": 1,
+          "revision": "e782ebf35c7e4cafccb08ca680b0a76706533067",
+          "license_field": "max_stars_repo_licenses",
+          "allowed_licenses": [
+            "mit",
+            "apache-2.0",
+            "bsd-2-clause",
+            "bsd-3-clause",
+            "isc",
+            "unlicense",
+            "cc0-1.0",
+            "0bsd",
+            "zlib"
+          ]
+        }
+      ],
+      "eval_same_file_ok": true
+    },
+    "agent": {
+      "_uwaga": "OTWARTA DECYZJA: glaive i Nemotron-Agentic, SWE-Gym, Toucan, xlam, APIGen, OpenThoughts, commitpackft sa w danych Ani i/lub v8, wiec zostaja SWE-agent-trajectories (cc-by-4.0, nie uzyte przez Anie ani v8; nasz trening tokenizera uzyl tylko shardu 00000). Jedno zrodlo = agent oznacza 'trajektorie SWE', nie wywolania narzedzi. E-008: dodane shardy 00005 i 00006 (4 shardy ok. 536 MB tekstu po filtrze, potrzeba ok. 308 MB).",
+      "train": [
+        {
+          "repo": "nebius/SWE-agent-trajectories",
+          "file": "data/train-00003-of-00012.parquet",
+          "text_col": "trajectory",
+          "builder": "swe_traj",
+          "revision": "68195a1450865274106246d0d0296a1d6807b88e"
+        },
+        {
+          "repo": "nebius/SWE-agent-trajectories",
+          "file": "data/train-00004-of-00012.parquet",
+          "text_col": "trajectory",
+          "builder": "swe_traj",
+          "revision": "68195a1450865274106246d0d0296a1d6807b88e"
+        },
+        {
+          "repo": "nebius/SWE-agent-trajectories",
+          "file": "data/train-00005-of-00012.parquet",
+          "text_col": "trajectory",
+          "builder": "swe_traj",
+          "revision": "68195a1450865274106246d0d0296a1d6807b88e"
+        },
+        {
+          "repo": "nebius/SWE-agent-trajectories",
+          "file": "data/train-00006-of-00012.parquet",
+          "text_col": "trajectory",
+          "builder": "swe_traj",
+          "revision": "68195a1450865274106246d0d0296a1d6807b88e"
+        }
+      ],
+      "eval": [
+        {
+          "repo": "nebius/SWE-agent-trajectories",
+          "file": "data/train-00007-of-00012.parquet",
+          "text_col": "trajectory",
+          "builder": "swe_traj",
+          "revision": "68195a1450865274106246d0d0296a1d6807b88e"
+        }
+      ]
+    }
+  },
+  "pool_order": [
+    "code",
+    "agent",
+    "math",
+    "en",
+    "pl"
+  ]
+}
