@@ -651,14 +651,30 @@ def parse_mix(text: str) -> dict[str, float]:
     return mix
 
 
-def full_shares(new: dict[str, float]) -> dict[str, float]:
-    """Procenty wszystkich 8 grup: nowe (eu/chat/notation) podane, stare w proporcji v0.1 do reszty do 100."""
+def parse_base_ratio(text: str) -> dict[str, float] | None:
+    """`pl=45,en=23,...` -> proporcje starych grup (brakujace klucze z BASE_RATIO); pusty tekst = None (domyslne v0.1)."""
+    if not text:
+        return None
+    out = dict(BASE_RATIO)
+    for part in filter(None, text.split(",")):
+        k, sep, v = part.partition("=")
+        if not sep or k.strip() not in BASE_RATIO:
+            raise ValueError(f"zly element base_ratio {part!r}; dozwolone klucze: {', '.join(BASE_RATIO)}")
+        out[k.strip()] = float(v)
+    return out
+
+
+def full_shares(new: dict[str, float], base_ratio: dict[str, float] | None = None) -> dict[str, float]:
+    """Procenty wszystkich 8 grup: nowe (eu/chat/notation) podane, stare w proporcji v0.1 (albo `base_ratio`) do reszty do 100."""
     n = {g: float(new.get(g, 0.0)) for g in ("eu", "chat", "notation")}
     rest = 100.0 - sum(n.values())
     if rest <= 0:
         raise ValueError("nowe grupy zajmuja 100% i wiecej")
-    tot = sum(BASE_RATIO.values())
-    shares = {g: rest * v / tot for g, v in BASE_RATIO.items()}
+    ratio = BASE_RATIO if base_ratio is None else {**BASE_RATIO, **base_ratio}
+    if set(ratio) != set(BASE_RATIO) or any(v < 0 for v in ratio.values()) or sum(ratio.values()) <= 0:
+        raise ValueError(f"zle base_ratio {base_ratio!r}")
+    tot = sum(ratio.values())
+    shares = {g: rest * v / tot for g, v in ratio.items()}
     shares.update(n)
     return shares
 
@@ -771,9 +787,9 @@ def avail_bytes(k0_dir: Path, pool_dir: Path) -> dict[str, int]:
 
 
 def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir: Path, out_dir: Path,
-            sample_seed: int | None = None) -> dict:
+            sample_seed: int | None = None, base_ratio: dict[str, float] | None = None) -> dict:
     avail = avail_bytes(k0_dir, pool_dir)
-    shares = full_shares(mix)
+    shares = full_shares(mix, base_ratio)
     plan = plan_mix(shares, mb, avail)
     group_short = plan.pop("_group_shortfall", {})
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -795,6 +811,7 @@ def run_mix(name: str, mix: dict[str, float], mb: float, k0_dir: Path, pool_dir:
         by_group[f["group"]] += f["bytes"]
     info = {"name": name, "mix_new_groups_pct": mix, "shares_pct": {g: round(v, 3) for g, v in shares.items()},
             "mb_target": mb, "bytes_total": total, **({"sample_seed": sample_seed} if sample_seed else {}),
+            **({"base_ratio": base_ratio} if base_ratio else {}),
             "share_pct_actual": {g: round(100 * b / total, 2) for g, b in by_group.items()},
             "group_shortfall_bytes": {g: v for g, v in group_short.items() if v > 0}, "files": files}
     dev = {g: round(by_group.get(g, 0) * 100 / total - shares[g], 2) for g in shares if shares[g] > 0}
@@ -814,7 +831,8 @@ def grid_needs(grid: dict, mb_default: float, avail: dict[str, int] | None = Non
         if v.get("data") == "v01":
             continue
         mix = {**grid.get("base_mix", {}), **v.get("mix", {})}
-        plan = plan_mix(full_shares(mix), mb_default, avail)
+        br = v.get("base_ratio") or grid.get("defaults", {}).get("base_ratio")
+        plan = plan_mix(full_shares(mix, br), mb_default, avail)
         for n, p in plan.items():
             if n != "_group_shortfall" and p["group"] in ("eu", "chat", "notation"):
                 need[n] = max(need[n], p["quota"])
@@ -995,6 +1013,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--k0-dir", type=Path, required=True)
     s.add_argument("--pool-dir", type=Path, default=Path("data/raw/v02pool"))
     s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--base-ratio", default="", help="pl=45,en=23,code=20,agent=7,math=5 (domyslnie 35/28/25/7/5 z v0.1; podzial reszty po eu/chat/notation)")
     s.add_argument("--sample-seed", type=int, default=None,
                    help="ziarno okna probkowania (replikat poziomu szumu): inne dokumenty, te same udzialy; domyslnie prefiks jak dotad")
     s = sub.add_parser("check")
@@ -1004,6 +1023,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     s.add_argument("--json-out", type=Path, default=None)
     s = sub.add_parser("plan")
     s.add_argument("--mix", default="")
+    s.add_argument("--base-ratio", default="")
     s.add_argument("--mb", type=float, default=1000.0)
     return p.parse_args(argv)
 
@@ -1025,7 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
         print("potrzebne pule (B):", json.dumps(needs))
         run_pools(a.pool_dir, needs, [a.dev_dir, a.test_dir], a.only, regrid=lambda av: grid_needs(grid, a.mb, av))
     elif a.cmd == "mix":
-        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out, a.sample_seed)
+        info = run_mix(a.name, parse_mix(a.mix), a.mb, a.k0_dir, a.pool_dir, a.out, a.sample_seed, parse_base_ratio(a.base_ratio))
         print(json.dumps({k: info[k] for k in ("name", "bytes_total", "share_pct_actual", "share_deviation_over_0_5pp")}))
     elif a.cmd == "check":
         res = run_check(a.dev_dir, a.train_dir, max_shared_frac=a.max_shared_frac)
@@ -1035,7 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 0 if res["disjoint"] else 1
     elif a.cmd == "plan":
-        plan = plan_mix(full_shares(parse_mix(a.mix)), a.mb, None)
+        plan = plan_mix(full_shares(parse_mix(a.mix), parse_base_ratio(a.base_ratio)), a.mb, None)
         plan.pop("_group_shortfall", None)
         print(json.dumps(plan, indent=1))
     return 0

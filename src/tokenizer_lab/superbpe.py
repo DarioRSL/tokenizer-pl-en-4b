@@ -445,7 +445,9 @@ class Stage2:
         max_parts: int | None = None,
         parts: dict[str, int] | None = None,
         strict_ws: bool = False,
+        strict_ws_mode: str = "letter",
     ) -> None:
+        self.strict_ws_mode = strict_ws_mode  # letter = litera zasady; nlruns = jak letter, ale czyste ciagi nowych linii dozwolone
         self.strict_ws = strict_ws  # odrzuca scalenia, ktorych tekst lamie ROSTRA zasade bialych znakow (bgates)
         self.max_parts = max_parts  # None = bez limitu (domyslnie, wynik bez zmian)
         self.parts = dict(parts or {})  # tekst tokenu -> liczba tokenow bazy (brak wpisu = 1)
@@ -481,7 +483,7 @@ class Stage2:
             if v and self.strict_ws:
                 from .bgates import strict_ws_violation  # import leniwy: bgates importuje ten modul
                 text = bytes(self.u2b.get(c, 63) for c in sa + sb).decode("utf-8", errors="replace")
-                v = not strict_ws_violation(text)
+                v = not strict_ws_violation(text, self.strict_ws_mode == "nlruns")
             self.ok[p] = v
         return v
 
@@ -761,13 +763,15 @@ def build(args: argparse.Namespace) -> dict:
     max_parts = args.max_super_parts
     if max_parts is None and parent:
         max_parts = parent[1].get("max_super_parts")  # rodzina zagniezdzona dziedziczy limit rodzica
-    strict_ws = bool(args.strict_ws or (parent and parent[1].get("strict_ws")))  # rodzina zagniezdzona dziedziczy
+    strict_ws = bool(args.strict_ws or args.strict_ws_mode or (parent and parent[1].get("strict_ws")))  # rodzina zagniezdzona dziedziczy
+    strict_ws_mode = args.strict_ws_mode or ((parent and parent[1].get("strict_ws_mode")) or "letter")
     st2 = Stage2(
         chunks, tokstr, ranks_all, all_strings, next_id, args.max_token_bytes, args.min_pair_count,
         wide_pat if args.reach_filter else None,
         max_parts=max_parts,
         parts=token_parts(base_merges, n_base_merges) if max_parts is not None else None,
         strict_ws=strict_ws,
+        strict_ws_mode=strict_ws_mode,
     )
     del chunks
     st2.run(n_target)
@@ -811,6 +815,7 @@ def build(args: argparse.Namespace) -> dict:
         "reach_filter": args.reach_filter,
         "max_super_parts": max_parts,
         "strict_ws": strict_ws,
+        "strict_ws_mode": strict_ws_mode if strict_ws else None,
         "banned_unreachable": st2.banned_unreachable,
         "banned_duplicate_string": st2.banned_duplicate,
         "nfd_frac": args.nfd_frac,
@@ -864,6 +869,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="superword sklada sie z najwyzej N tokenow bazy (domyslnie bez limitu; wynik bez flagi bez zmian)")
     p.add_argument("--strict-ws", action="store_true",
                    help="etap 2: odrzuc scalenia, ktorych tekst zawiera nowa linie, wciecie albo 2+ spacje (ten sam test co bgates --strict)")
+    p.add_argument("--strict-ws-mode", choices=("letter", "nlruns"), default=None,
+                   help="tryb --strict-ws (podanie wlacza filtr): letter (domyslnie) = litera zasady; nlruns = jak letter, ale tokeny z samych "
+                        "znakow nowej linii (min. 2) dozwolone; rodzina zagniezdzona dziedziczy tryb rodzica")
     p.add_argument("--no-reach-filter", dest="reach_filter", action="store_false", help="wylacza filtr osiagalnosci tokenow w etapie 2")
     p.add_argument("--allow-short", action="store_true", help="nie przerywaj, gdy etap 2 znajdzie mniej scalen niz trzeba (luka w ID)")
     p.add_argument("--allow-noncoarse", action="store_true", help="nie przerywaj, gdy szeroki regex nie jest zgrubieniem bazowego")

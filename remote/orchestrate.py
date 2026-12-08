@@ -156,14 +156,19 @@ class Orchestrator:
                     raise SystemExit(f"{v['name']}: nest_from={v['nest_from']} nie ma w siatce ani w {RESULTS}")
                 if v["nest_from"] in by:
                     if by[v["nest_from"]].get("strict_ws"):
-                        v["strict_ws"] = True  # superbpe dziedziczy to samo z config.json rodzica
+                        v["strict_ws"] = by[v["nest_from"]]["strict_ws"]  # True (letter) albo "nlruns"; superbpe dziedziczy to samo z config.json rodzica
+                    if by[v["nest_from"]].get("base_ratio"):
+                        v["base_ratio"] = by[v["nest_from"]]["base_ratio"]
                     v["mix"] = by[v["nest_from"]]["mix"]
                     v["data"] = by[v["nest_from"]].get("data")
                 else:  # rodzic z wczesniejszej rundy: mieszanka z jego mix.json (a nie z base_mix tej siatki)
                     mj = RESULTS / v["nest_from"] / "mix.json"
                     if not mj.is_file():
                         raise SystemExit(f"{v['name']}: brak {mj} (mieszanka rodzica); nest_from wymaga mix.json rodzica")
-                    v["mix"] = read_json(mj)["mix_new_groups_pct"]
+                    mjd = read_json(mj)
+                    v["mix"] = mjd["mix_new_groups_pct"]
+                    if mjd.get("base_ratio"):
+                        v["base_ratio"] = mjd["base_ratio"]
         if only:
             out = [v for v in out if v["name"] in only or v.get("nest_from") in only]
         return out
@@ -382,7 +387,9 @@ class Orchestrator:
                     self.run(self.mod("fetch_eval7", "mix", "--name", name, "--mix", ",".join(f"{k}={x}" for k, x in v["mix"].items()),
                                       "--mb", str(self.mb), "--k0-dir", raw / f"train-2-{self.mb}-agent",
                                       "--pool-dir", raw / "v02pool", "--out", indir,
-                                      *(["--sample-seed", str(v["sample_seed"])] if v.get("sample_seed") else [])), logs / "mix.log")
+                                      *(["--sample-seed", str(v["sample_seed"])] if v.get("sample_seed") else []),
+                                      *(["--base-ratio", ",".join(f"{k}={x}" for k, x in v["base_ratio"].items())] if v.get("base_ratio") else [])),
+                             logs / "mix.log")
                 shutil.copy(indir / "_mix.json", d / "mix.json")
                 mj = read_json(indir / "_mix.json")
                 if mj.get("share_deviation_over_0_5pp") or mj.get("group_shortfall_bytes"):
@@ -400,7 +407,7 @@ class Orchestrator:
             if v.get("max_super_parts"):
                 args += ["--max-super-parts", str(v["max_super_parts"])]
             if v.get("strict_ws"):
-                args += ["--strict-ws"]
+                args += ["--strict-ws"] + (["--strict-ws-mode", "nlruns"] if v["strict_ws"] == "nlruns" else [])
             if DRY:
                 args += ["--allow-short"]
             self.run(self.mod("superbpe", *args), logs / "train.log", name=name)
@@ -418,7 +425,7 @@ class Orchestrator:
             if v.get("max_super_parts"):
                 bargs += ["--max-parts", str(v["max_super_parts"])]
             if v.get("strict_ws"):
-                bargs += ["--strict"]
+                bargs += ["--strict"] + (["--strict-allow-nlruns"] if v["strict_ws"] == "nlruns" else [])
             self.run(self.mod("bgates", *bargs), logs / "bgates.log", check=False)
             self.set(name, stage="pomiar 7 osi")
             self.measure(name, tok_dir / "tokenizer.json", d / "pd.csv", logs / "measure.log")

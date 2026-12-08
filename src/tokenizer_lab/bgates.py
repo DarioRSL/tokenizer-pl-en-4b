@@ -36,9 +36,20 @@ NEWLINE_INDENT_STRICT = re.compile(r"[\r\n][ \t\v\f]+")
 
 
 
-def strict_ws_violation(text: str) -> bool:
+# tryb nlruns: dozwolone tokeny z samych znakow \r i \n (co najmniej 2), np. "\n\n" czy "\r\n\r\n" (przerwy akapitow)
+NL_RUN = re.compile(r"[\r\n]{2,}")
+
+
+def is_nl_run(text: str) -> bool:
+    return bool(NL_RUN.fullmatch(text))
+
+
+def strict_ws_violation(text: str, allow_nlruns: bool = False) -> bool:
     """Prawda, gdy tekst superwordu lamie litere zasady zespolu (ten sam test co liczniki ROSTRE w `check`):
-    nowa linia, nowa linia + biale znaki (wciecie) albo ciag 2+ spacji."""
+    nowa linia, nowa linia + biale znaki (wciecie) albo ciag 2+ spacji.
+    `allow_nlruns`: wyjatek dla tokenow z samych znakow nowej linii (min. 2); reszta bez zmian."""
+    if allow_nlruns and is_nl_run(text):
+        return False
     return bool(re.search(r"[\r\n]", text) or NEWLINE_INDENT_STRICT.search(text) or TWO_SPACES.search(text))
 
 
@@ -61,7 +72,7 @@ def regular_token_texts(tok: Tokenizer, special_ids: set[int]) -> list[tuple[int
     return out
 
 
-def check(tokenizer_path: Path, max_parts: int | None = None, max_chars: int = 48) -> dict:
+def check(tokenizer_path: Path, max_parts: int | None = None, max_chars: int = 48, allow_nlruns: bool = False) -> dict:
     """Wynik z dwoma poziomami: `pass` wg wersji ze zwolnieniem pustych linii i tokenow z samych bialych znakow,
     oraz liczniki ROSTRE (`b2_strict_count`, `superwords.strict_counts_incl_whitespace_only`) wg litery zasady zespolu."""
     tok = Tokenizer.from_file(str(tokenizer_path))
@@ -90,15 +101,20 @@ def check(tokenizer_path: Path, max_parts: int | None = None, max_chars: int = 4
         vocab = tok.get_vocab()
         bad: dict[str, list] = {"newline": [], "indent": [], "two_spaces": [], "too_long": []}
         strict = {"newline": 0, "indent": 0, "two_spaces": 0}  # liczone tez dla superwordow z samych bialych znakow
+        strict_allow = {"newline": 0, "indent": 0, "two_spaces": 0}  # to samo bez czystych ciagow nowych linii (tryb nlruns)
+        nl_runs = 0
         ws_only = 0
         over_parts = []
         dist: dict[int, int] = {}
         for a, b in merges[nb:]:
             sid = vocab[a + b]
             t = by_text.get(sid, "")
-            strict["newline"] += bool(re.search(r"[\r\n]", t))
-            strict["indent"] += bool(NEWLINE_INDENT_STRICT.search(t))
-            strict["two_spaces"] += bool(TWO_SPACES.search(t))
+            nl_run = is_nl_run(t)
+            nl_runs += nl_run
+            for key, hit in (("newline", bool(re.search(r"[\r\n]", t))), ("indent", bool(NEWLINE_INDENT_STRICT.search(t))),
+                             ("two_spaces", bool(TWO_SPACES.search(t)))):
+                strict[key] += hit
+                strict_allow[key] += hit and not nl_run
             if not NON_WS.search(t):
                 ws_only += 1
             else:
@@ -118,7 +134,8 @@ def check(tokenizer_path: Path, max_parts: int | None = None, max_chars: int = 4
                                        and max(dist, default=0) <= max_parts)
         res["superwords"] = {
             "count": len(merges) - nb, "violations": {k: {"count": len(v), "examples": v[:5]} for k, v in bad.items()},
-            "whitespace_only": ws_only, "strict_counts_incl_whitespace_only": strict, "parts_distribution": {str(k): dist[k] for k in sorted(dist)},
+            "whitespace_only": ws_only, "strict_counts_incl_whitespace_only": strict,
+            "nl_run_superwords": nl_runs, "strict_counts_allowing_nlruns": strict_allow, "parts_distribution": {str(k): dist[k] for k in sorted(dist)},
             "over_8_parts": len(over_parts), "over_8_examples": [t for _, t in over_parts[:5]],
             "max_parts_limit": max_parts, "max_chars_limit": max_chars, "pass": ok,
         }
@@ -143,16 +160,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-parts", type=int, default=None, help="porazka, gdy superword ma wiecej tokenow bazy")
     p.add_argument("--max-chars", type=int, default=48)
     p.add_argument("--strict", action="store_true", help="porazka tez wg litery zasady (puste linie ze spacjami i superwordy z samych bialych znakow licza sie)")
+    p.add_argument("--strict-allow-nlruns", action="store_true",
+                   help="z --strict: superwordy z samych znakow nowej linii (min. 2, np. \"\\n\\n\") nie licza sie jako naruszenie")
     a = p.parse_args(argv)
     res = check(a.tokenizer, a.max_parts, a.max_chars)
     if a.json_out:
         a.json_out.parent.mkdir(parents=True, exist_ok=True)
         a.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     sw = res["superwords"]
-    strict_bad = res["b2_strict_count"]["count"] + sum(sw.get("strict_counts_incl_whitespace_only", {}).values())
+    counts_key = "strict_counts_allowing_nlruns" if a.strict_allow_nlruns else "strict_counts_incl_whitespace_only"
+    strict_bad = res["b2_strict_count"]["count"] + sum(sw.get(counts_key, {}).values())
     if a.strict and strict_bad:
         res["pass"] = False
         res["strict_failed"] = strict_bad
+        res["strict_allow_nlruns"] = a.strict_allow_nlruns
     if a.json_out:
         a.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"ROSTRE (litera zasady): B2 {res['b2_strict_count']['count']}, superwordy {sw.get('strict_counts_incl_whitespace_only', '-')}", file=sys.stderr)
