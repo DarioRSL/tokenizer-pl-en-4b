@@ -108,7 +108,24 @@ _NEWLINE_ALT = r"|\s*[\r\n]+|"
 _NEWLINE_INDENT_ALT = r"|\s*[\r\n]+[ \t]{0,16}|"
 SCOPES = {"line": "*", "words4": "{0,3}"}
 SCOPE_CHOICES = sorted(SCOPES) + ["none"]
-BASE_PATTERN_NAMES = sorted(set(base_train.PATTERN_NAMES) | {"o200k-nl"})
+# Wzorce 1:1 z presetami llama.cpp (tokenizer scope none dziala w stockowym llama.cpp bez zmian w C++).
+# Uzywane DOSLOWNIE (bez podmiany slotu cyfr), dlatego wymagaja konkretnej polityki cyfr.
+# seed-coder: pre_tokenizer z tokenizer.json ByteDance-Seed/Seed-Coder-8B-Base (rev 049f8432...); w polu
+# JSON `\r\n` w pierwszej klasie to prawdziwe znaki CR/LF (stad zwykle, nie raw, literaly nizej).
+VERBATIM_PATTERNS = {
+    "seed-coder": (
+        "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1}| ?[^\\s\\p{L}\\p{N}\r\n]+"
+        "|\\s*[\r\n]+|\\s+(?!\\S)|\\s+",
+        "single",
+    ),
+    # llama-3 (preset llama-bpe), tylko do porownan
+    "llama3": (
+        r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*"
+        r"|\s*[\r\n]+|\s+(?!\S)|\s+",
+        "group3_left",
+    ),
+}
+BASE_PATTERN_NAMES = sorted(set(base_train.PATTERN_NAMES) | {"o200k-nl"} | set(VERBATIM_PATTERNS))
 
 
 def base_pattern(name: str, digits: str, nl_indent: bool = False) -> str:
@@ -117,7 +134,15 @@ def base_pattern(name: str, digits: str, nl_indent: bool = False) -> str:
     `o200k-nl` = o200k z jedna zmiana: galaz interpunkcji nie dokleja `\\r\\n` (w o200k jest
     ` ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*`; `/` i tak nalezy do klasy, wiec zmienia sie tylko nowa linia).
     Bez tego granica przed nowa linia byla by granica szerokiego regexu, ktorej baza nie ma.
-    `nl_indent`: galaz nowej linii dokleja do 16 spacji/tabow wciecia (jeden kawalek)."""
+    `nl_indent`: galaz nowej linii dokleja do 16 spacji/tabow wciecia (jeden kawalek).
+    Nazwy z VERBATIM_PATTERNS zwracaja wzorzec presetu bez zmian; wymagaja zgodnej polityki cyfr i bez nl_indent."""
+    if name in VERBATIM_PATTERNS:
+        pat, need = VERBATIM_PATTERNS[name]
+        if digits != need:
+            raise ValueError(f"wzorzec {name!r} jest uzywany doslownie i wymaga --digits {need} (podano {digits!r})")
+        if nl_indent:
+            raise ValueError(f"wzorzec {name!r} jest uzywany doslownie; --nl-indent niedozwolone")
+        return pat
     if name == "o200k-nl":
         src = base_train.get_pattern("o200k")
         if _O200K_PUNCT not in src:
