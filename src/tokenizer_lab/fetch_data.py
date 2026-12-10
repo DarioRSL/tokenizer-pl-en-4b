@@ -124,7 +124,7 @@ FWEDU_REV = "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9"
 FINEMATH = "HuggingFaceTB/finemath"
 FINEMATH_REV = "e92b25a616738fe95dc186b64dfb19f9c8525594"
 CODE_VALID = "codeparrot/codeparrot-clean-valid"
-CODE_VALID_REV = "5b57998a7113db34fe3c7de7d462fc2cfcc356dc"
+CODE_VALID_REV = "d0d1c1f77b516f09436fbc89fc63f75106a5ebf4"
 CODE_TRAIN = "codeparrot/codeparrot-clean-train"
 CODE_TRAIN_REV = "f4f42bf1bad4d0264b6d6ababf95b267ab38b722"
 
@@ -187,7 +187,7 @@ SOURCES: tuple[Source, ...] = (
 # Karty sprawdzone 2026-12-07 przez HfApi().dataset_info(...): gated=False, private=False.
 GLAIVE = "glaiveai/glaive-function-calling-v2"
 GLAIVE_CARD_REV = "e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac"
-GLAIVE_PARQUET_REV = "8862406ff857565709af3dca7fed589b84edf235"  # refs/convert/parquet z 2026-12-07
+GLAIVE_PARQUET_REV = "dd04f1d31c69ddc548e74a807d538c120bec7e5a"  # refs/convert/parquet z 2026-12-07
 NEBIUS = "nebius/SWE-agent-trajectories"
 NEBIUS_REV = "68195a1450865274106246d0d0296a1d6807b88e"
 
