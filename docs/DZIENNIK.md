@@ -234,3 +234,35 @@ starych wpisow; poprawki dopisujemy jako nowe ("Korekta do E-001").
 - **Wynik:** pelne tabele w `docs/wyniki/e008-wyniki.md`, surowe dane `artifacts/e008-results/` i `artifacts/e008b-results/`. Wazone BPB: P42ns 1,0215; P42ns-eqsteps 1,0330; P42 1,0468; v0.1-64k 1,0500; L_nl 1,0506. P42ns vs P42: -2,41% przy rownych bajtach, -1,31% przy rownych krokach (ziarna -0,0179 / -0,0096 BPB). Kara za superwordy maleje z 30M do 125M o ok. 40% (-3,89% -> -2,41%, -2,15% -> -1,31%), nie znika. P42 o 0,3% lepszy od v0.1-64k (w granicach rozrzutu ziaren); L_nl vs v0.1-64k +0,06% [-0,01; +0,13] (rownowazne). Benchmarki: trafnosc bez roznic (BRAK ROZNICY w 12-15 z 19 zadan na pare), `ce_choice` po stronie P42ns nad v0.1-64k w 13 z 19 zadan, LAMBADA to artefakt metryki.
 - **Ograniczenia:** 2 ziarna; modele 125M blisko losowosci w wielu zadaniach; polskie zbiory zadaniowe w wiekszosci to tlumaczenia; porownanie miedzy podami na identycznym korpusie i recepturze, bez wspolnej analizy; wznowienie z checkpointu w E-008b; skala modelu i liczby tokenow zmienia sie razem wzgledem E-007; bez domen EU, CHAT, NOTATION i bez modelu 4B.
 - **Wniosek:** P42ns najlepszy w BPB na 125M; P42 w praktyce rowny v0.1-64k; L_nl rowny v0.1-64k. Czy kara za superwordy zanika przy wiekszej skali, pozostaje otwarte.
+
+## E-009: modele 30M, P42sb i P42sc wzgledem P42
+
+- **Data:** 2026-12-10 (wpis spisany 2026-12-30 z surowych plikow i zapisu rozmowy)
+- **Hipoteza i progi:** podmiana pre-tokenizera na preset llama.cpp `superbpe` (P42sb) nie zmienia BPB modelu; tokenizer bez superwordow (P42sc) sprawdzany wzgledem P42 przy rownych bajtach i rownych krokach. Prog praktyczny 0,5% wazonego BPB (`model_ab/analyze.py`). Osobnego planu nie bylo.
+- **Konfiguracja:** 30M, 3 ziarna, rowne bajty 1 408 050 576 B, LR 1e-3; ramiona P42, P42sb, P42sc, P42sc-eqsteps; 4x A100 PCIe 40 GB, 2,583 USD/h, ok. 4,4 USD. Dario: nic powyzej 30M.
+- **Wynik:** pelne tabele w `docs/wyniki/e009-wyniki.md`, surowe dane `artifacts/e009-run/e009_results.tgz`. Wazone BPB: P42sc 1,2116; P42sc-eqsteps 1,2347; P42sb 1,2597; P42 1,2604. P42sc vs P42: -3,88% przy rownych bajtach, -2,04% przy rownych krokach (ziarna -0,0094 / -0,0314 / -0,0361 BPB). P42sb vs P42: -0,06% [-0,15; +0,01].
+- **Ograniczenia:** 30M, 3 ziarna, przedzialy bez zmiennosci miedzy ziarnami, bez EU/CHAT/NOTATION, bez ekstrapolacji na 4B; P42sc rozni sie od P42 takze pre-tokenizerem.
+- **Wniosek:** P42sb rownowazny P42; P42sc daje lepszy model takze przy rownych krokach, kosztem kompresji.
+
+## E-010: modele 30M, mniej superwordow (K0n, K3, K4) wzgledem P42sc
+
+- **Data:** 2026-12-11 (wpis spisany 2026-12-30 z zapisu rozmowy; surowe pliki w /private/tmp przepadly)
+- **Hipoteza i progi:** istnieje punkt posredni z superwordami, ktorego BPB 30M nie jest gorsze od P42sc o wiecej niz rozrzut ziaren (plan v0.3: "ok. 0,01").
+- **Konfiguracja:** 30M, 3 ziarna, rowne bajty 1 408 050 576 B, LR 1e-3; P42sc (0 superwordow), K4 (3 840), K3 (7 936), K0n (16 128), bez ramion o rownych krokach; 4x A100 PCIe 40 GB, 2,17 USD/h, ok. 3,2 USD; wagi modeli nie pobrane.
+- **Wynik:** pelne tabele w `docs/wyniki/e010-wyniki.md`. Wazone BPB: P42sc 1,2139 (rozstep ziaren 0,0254); K4 1,2348; K3 1,2496; K0n 1,2627. K gorsze od P42sc w kazdym ziarnie: +1,72%, +2,94%, +4,02%.
+- **Ograniczenia:** roznica K4 (0,0209) mniejsza niz rozstep P42sc (0,0254); tylko 3 ziarna; brak kontroli rownych krokow wymaganej planem, wiec efekt dodatkowych krokow P42sc (w E-009 0,0232 BPB) nie jest rozdzielony; 30M, bez ekstrapolacji na 4B.
+- **Wniosek:** K0n i K3 gorsze wyraznie ponad rozrzut; K4 gorszy, ale nierozstrzygajaco. Wg progu 0,01 nie przechodzi nikt, wg zmierzonego rozstepu K4 sie miesci. Do decyzji: A bez superwordow albo B ok. 1 000 superwordow (wtedy z ramieniem o rownych krokach).
+
+## E-011: modele 30M, v0.3B (1024 superwordy) wzgledem P42sc przy rownych krokach
+
+- **Data:** 2026-12-30 (wpis zapisany PRZED treningiem modeli)
+- **Hipoteza i progi:** tokenizer z ok. 1000 superwordow (S1k) daje przy rownych krokach nizsze BPB 30M niz P42sc. Regula zamrozona w
+  `docs/wyniki/e011-prereg.md`: S1k adoptujemy, gdy (BPB P42sc-eqsteps - BPB S1k) > 2 x blad standardowy roznicy (4 ziarna); inaczej zostaje P42sc.
+- **Konfiguracja:** 30M, 4 ziarna, rowne bajty 1 408 050 576 B, LR 1e-3; ramiona P42sc, S1k, P42sc-eqsteps (A skrocone do krokow S1k). S1k = przepis K4
+  z `--base-vocab 64256`, dane identyczne z K4. 4x RTX 3090 na koncie vast Fabryki, budzet ograniczony saldem 2,14 USD (limit zlecenia 6 USD).
+- **Odstepstwa:** pierwsza proba (4x RTX 3090) przerwana przez straznika kosztu, ktory liczyl prognoze z kroku 0 (poprawka w `model_ab/status.py`);
+  druga na 2x RTX 3090, ziarna: 3 dla S1k i P42sc-eqsteps, 2 dla P42sc (saldo konta). Koszt razem 1,93 USD, instancje zniszczone.
+- **Wynik:** pelne tabele w `docs/wyniki/e011-wyniki.md`. Wazone BPB: P42sc 1,2119; S1k 1,2218; P42sc-eqsteps 1,2266. S1k - P42sc-eqsteps
+  -0,0048, 2 x SE = 0,0086.
+- **Ograniczenia:** 30M, 2-3 ziarna, tylko BPB; A i B roznia sie tez pre-tokenizerem; S1k bez OOD i parity.
+- **Wniosek:** wg reguly zostaje P42sc (bez superwordow).
