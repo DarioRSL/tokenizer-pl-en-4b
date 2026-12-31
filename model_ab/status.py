@@ -144,7 +144,8 @@ def snapshot(root: Path, usd_per_h: float, usd_limit: float, now: float | None =
         active.append({"run": f"{lg.parent.parent.name}/{lg.parent.name}", "gpu": start_rec.get("gpu"), "step": r["step"], "steps": start_rec.get("steps"),
                        "tok_s": r.get("tok_s"), "loss_nats_tok": r["loss_nats_tok"], "train_bpb_est": r.get("train_bpb_est"),
                        "lr": r.get("lr"), "last_eval_bpb": (evals[-1].get("weighted_bpb_publiczne_rowne") if evals else None)})
-    rates = [a["tok_s"] for a in active if a["tok_s"] and "128" not in a["run"] and not a["run"].startswith("pilot")]
+    # krok 0 obejmuje kompilacje (torch.compile), tok/s jest wtedy 3-4x nizsze od ustalonego: nie wchodzi do prognozy
+    rates = [a["tok_s"] for a in active if a["tok_s"] and a["step"] > 0 and "128" not in a["run"] and not a["run"].startswith("pilot")]
     rate = (sum(rates) / len(rates)) if rates else None   # tok/s JEDNEJ karty (przebieg = jedna karta)
     calib = read_json(root / "calib64.json") or read_json(root / "calib.json")
     if rate is None and calib:
